@@ -148,12 +148,86 @@ const PLANTA = (() => {
     return Uint8Array.from(s, c => { const n = c.charCodeAt(0); return n < 256 ? n : 63; });
   }
 
+  /* Portas e janelas acompanham a parede quando os cantos mudam de lugar. */
+  const prender = pl => pl.aberturas.map(o => { const m = paredeProxima(pl, o, 0.5); return m && { o, w: m.w, t: m.t }; }).filter(Boolean);
+  const soltar = presas => presas.forEach(({ o, w, t }) => Object.assign(o, P({ x: w.a.x + (w.b.x - w.a.x) * t, y: w.a.y + (w.b.y - w.a.y) * t })));
+  /* Nome de ambiente que ficaria de fora do seu contorno vai para o meio dele. */
+  const guardarAmbientes = pl => { const fs = faces(pl); return pl.ambientes.map(r => ({ r, f: fs.filter(f => contem(f.pts, r)).sort((a, b) => a.area - b.area)[0] })).filter(x => x.f); };
+  const reporAmbientes = lista => lista.forEach(({ r, f }) => {
+    if (contem(f.pts, r)) return;
+    const media = k => f.pts.reduce((t, p) => t + p[k], 0) / f.pts.length;
+    Object.assign(r, P({ x: media('x'), y: media('y') }));
+  });
+  /* Refaz os encontros depois de mover cantos (divide, une e descarta paredes sem comprimento). */
+  function refazer(pl) { const ws = pl.paredes; pl.paredes = []; ws.forEach(w => addParede(pl, w.a, w.b)); }
+
+  const nosDe = segs => {
+    const nos = [];
+    const no = p => { let n = nos.find(n => mesmo(n.p, p)); if (!n) nos.push(n = { p: { x: p.x, y: p.y }, refs: [] }); if (!n.refs.includes(p)) n.refs.push(p); return n; };
+    return { nos, segs: segs.map(([a, b]) => [no(a), no(b)]) };
+  };
+  /* Deixa em prumo os lados que estão a menos de "graus" da horizontal ou da vertical.
+     Devolve quantos lados continuam inclinados. Pontos em "fixos" não saem do lugar. */
+  function alinhar(pares, graus, fixos = new Set()) {
+    const { nos, segs } = nosDe(pares), lim = Math.tan(graus * Math.PI / 180);
+    let inclinados = 0;
+    const grupos = { x: new Map(), y: new Map() };
+    const raiz = (m, n) => { while (m.has(n)) n = m.get(n); return n; };
+    const unir = (m, a, b) => { const ra = raiz(m, a), rb = raiz(m, b); if (ra !== rb) m.set(ra, rb); };
+    segs.forEach(([a, b]) => {
+      const dx = Math.abs(b.p.x - a.p.x), dy = Math.abs(b.p.y - a.p.y);
+      if (dy <= dx * lim) unir(grupos.y, a, b);
+      else if (dx <= dy * lim) unir(grupos.x, a, b);
+      else inclinados++;
+    });
+    for (const k of ['x', 'y']) {
+      const conj = new Map();
+      nos.forEach(n => { const r = raiz(grupos[k], n); if (!conj.has(r)) conj.set(r, []); conj.get(r).push(n); });
+      conj.forEach(l => {
+        const presos = l.filter(n => n.refs.some(p => fixos.has(p))), base = presos.length ? presos : l;
+        const v = base.reduce((t, n) => t + n.p[k], 0) / base.length;
+        l.forEach(n => n.refs.forEach(p => { p[k] = Math.round(v * 1000) / 1000; }));
+      });
+    }
+    return inclinados;
+  }
+  function esquadrar(pl, graus = 15) {
+    const presas = prender(pl), amb = guardarAmbientes(pl);
+    const inclinados = alinhar(pl.paredes.map(w => [w.a, w.b]), graus);
+    soltar(presas); reporAmbientes(amb); refazer(pl);
+    return inclinados;
+  }
+
+  /* Traço do dedo -> poucos vértices (Douglas-Peucker + junção de lados quase em linha). */
+  function simplificar(pts, tol) {
+    if (pts.length < 3) return pts.slice();
+    let max = 0, idx = 0;
+    for (let i = 1; i < pts.length - 1; i++) { const d = projetar(pts[i], pts[0], pts[pts.length - 1]).d; if (d > max) { max = d; idx = i; } }
+    if (max <= tol) return [pts[0], pts[pts.length - 1]];
+    return simplificar(pts.slice(0, idx + 1), tol).slice(0, -1).concat(simplificar(pts.slice(idx), tol));
+  }
+  function contornoDoTraco(traco, tol) {
+    let v = simplificar(traco, tol);
+    const fechado = v.length > 3 && dist(v[0], v[v.length - 1]) < tol * 2.5;
+    if (fechado) v.pop();
+    for (let mudou = true; mudou;) {
+      mudou = false;
+      for (let i = fechado ? 0 : 1; i < (fechado ? v.length : v.length - 1) && v.length > (fechado ? 3 : 2); i++) {
+        const a = v[(i - 1 + v.length) % v.length], b = v[i], c = v[(i + 1) % v.length];
+        let giro = Math.abs(Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(b.y - a.y, b.x - a.x));
+        if (giro > Math.PI) giro = 2 * Math.PI - giro;
+        if (giro < 0.38 || dist(a, b) < tol * 1.2) { v.splice(i, 1); mudou = true; break; }
+      }
+    }
+    return { v: v.map(p => ({ x: p.x, y: p.y })), fechado };
+  }
+
   /* ---------- editor por toque ---------- */
   function editor(canvas, pl, ui) {
     const ctx = canvas.getContext('2d');
     let s = 60, ox = 0, oy = 0, modo = 'mover', ultimo = null, inicio = null, sel = null;
     const hist = [], ptr = new Map();
-    let gesto = null;
+    let gesto = null, rotulos = [], guias = [];
 
     const tela = p => ({ x: p.x * s + ox, y: p.y * s + oy });
     const mundo = p => ({ x: (p.x - ox) / s, y: (p.y - oy) / s });
@@ -214,17 +288,41 @@ const PLANTA = (() => {
           for (const k of [-1, 0, 1]) seg({ x: p.a.x + p.n.x * d * k, y: p.a.y + p.n.y * d * k }, { x: p.b.x + p.n.x * d * k, y: p.b.y + p.n.y * d * k }, cor, 1.5);
         }
       });
-      pl.paredes.forEach(w => {
+      rotulos = [];
+      pl.paredes.forEach((w, i) => {
         const L = dist(w.a, w.b);
         if (L * s < 34) return;
         const m = tela({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 });
-        rotulo(br(L), m.x, m.y, '#14202E', '500 12px Ubuntu');
+        rotulo(br(L), m.x, m.y, sel?.tipo === 'parede' && sel.i === i ? '#C85F16' : '#14202E', '500 12px Ubuntu');
+        rotulos.push({ i, x: m.x, y: m.y, w: ctx.measureText(br(L)).width + 16 });
       });
       prims.filter(p => p.k === 'nome').forEach(p => {
         const q = tela(p.p);
         rotulo(p.texto, q.x, q.y - (p.sub ? 8 : 0), sel && sel.tipo === 'nome' && sel.i === p.i ? '#C85F16' : '#243956', '700 13px Ubuntu');
         if (p.sub) rotulo(p.sub, q.x, q.y + 9, '#5B6B7C', '400 12px Ubuntu');
       });
+      if (modo === 'arrastar') pl.paredes.forEach(w => [w.a, w.b].forEach(p => {
+        const q = tela(p);
+        ctx.fillStyle = '#fff'; ctx.strokeStyle = '#EE7828'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(q.x, q.y, 7, 0, 7); ctx.fill(); ctx.stroke();
+      }));
+      if (guias.length) {
+        ctx.setLineDash([6, 5]);
+        guias.forEach(([a, b]) => seg(a, b, '#EE7828', 1));
+        ctx.setLineDash([]);
+      }
+      if (gesto?.canto) {
+        const c = gesto.canto, o = tela(c);
+        const viz = pl.paredes.flatMap(w => mesmo(w.a, c) ? [w.b] : mesmo(w.b, c) ? [w.a] : [])
+          .map(p => Math.atan2(p.y - c.y, p.x - c.x)).sort((a, b) => a - b);
+        viz.forEach((a, k) => {
+          if (viz.length < 2 || (viz.length === 2 && k)) return;
+          let d = (viz[(k + 1) % viz.length] - a + 2 * Math.PI) % (2 * Math.PI), meio = a + d / 2;
+          if (d > Math.PI) { d = 2 * Math.PI - d; meio += Math.PI; }
+          rotulo(br(d * 180 / Math.PI, 0) + '°', o.x + Math.cos(meio) * 30, o.y + Math.sin(meio) * 30, '#C85F16', '700 13px Ubuntu');
+        });
+      }
+      if (gesto?.traco?.length > 1) gesto.traco.slice(1).forEach((q, i) => seg(gesto.traco[i], q, '#EE7828', 3));
       if (ultimo) { const q = tela(ultimo); ctx.fillStyle = '#EE7828'; ctx.beginPath(); ctx.arc(q.x, q.y, 7, 0, 7); ctx.fill(); }
       ui.status(areaTotal ? `Área desenhada: ${br(areaTotal)} m²` : pl.paredes.length ? 'Feche o contorno para calcular a área' : 'Planta vazia');
     }
@@ -253,6 +351,11 @@ const PLANTA = (() => {
 
     async function toque(t) {
       const p = mundo(t);
+      if (modo === 'mover' || modo === 'arrastar' || modo === 'mao') {
+        const r = rotulos.find(r => Math.abs(t.x - r.x) <= Math.max(r.w / 2, 22) && Math.abs(t.y - r.y) <= 18);
+        if (r) { sel = { tipo: 'parede', i: r.i }; desenhar(); return editarSelecao(); }
+        if (modo === 'mao') return;
+      }
       if (modo === 'parede') {
         const q = encaixar(p);
         if (!ultimo) { ultimo = inicio = q; }
@@ -326,11 +429,92 @@ const PLANTA = (() => {
     }
 
     const local = e => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    const vertices = () => pl.paredes.flatMap(w => [w.a, w.b]);
+    function pegar(p) {
+      let canto = null;
+      vertices().forEach(v => { if (dist(p, v) < 24 / s && (!canto || dist(p, v) < dist(p, canto))) canto = v; });
+      let alvos;
+      if (canto) alvos = [P(canto)];
+      else {
+        const m = paredeProxima(pl, p, 16 / s);
+        if (!m) return null;
+        alvos = [P(m.w.a), P(m.w.b)];
+      }
+      const refs = [...new Set(vertices())].filter(v => alvos.some(a => mesmo(a, v)));
+      return { canto: canto && refs[0], refs: refs.map(r => ({ r, x: r.x, y: r.y })), ini: p, presas: prender(pl), amb: guardarAmbientes(pl), antes: JSON.stringify(pl) };
+    }
+    function arrastar(a, p) {
+      let dx = p.x - a.ini.x, dy = p.y - a.ini.y;
+      const movidos = new Set(a.refs.map(m => m.r)), parados = vertices().filter(v => !movidos.has(v)), tol = 12 / s;
+      guias = [];
+      // encosta num canto existente
+      let junto = null;
+      a.refs.forEach(m => parados.forEach(v => {
+        const d = Math.hypot(m.x + dx - v.x, m.y + dy - v.y);
+        if (d < 14 / s && (!junto || d < junto.d)) junto = { d, dx: v.x - m.x, dy: v.y - m.y };
+      }));
+      if (junto) ({ dx, dy } = junto);
+      else {
+        // alinha na horizontal/vertical com os outros cantos
+        const ajuste = (k, d) => {
+          let melhor = null;
+          a.refs.forEach(m => parados.forEach(v => {
+            const e = v[k] - (m[k] + d);
+            if (Math.abs(e) < tol && (!melhor || Math.abs(e) < Math.abs(melhor.e))) melhor = { e, v, m };
+          }));
+          return melhor;
+        };
+        const ax = ajuste('x', dx), ay = ajuste('y', dy);
+        if (ax) dx += ax.e; else dx = Math.round(dx * 100) / 100;
+        if (ay) dy += ay.e; else dy = Math.round(dy * 100) / 100;
+        for (const g of [ax, ay]) if (g) guias.push([{ x: g.v.x, y: g.v.y }, { x: g.m.x + dx, y: g.m.y + dy }]);
+      }
+      a.refs.forEach(m => { m.r.x = Math.round((m.x + dx) * 1000) / 1000; m.r.y = Math.round((m.y + dy) * 1000) / 1000; });
+      soltar(a.presas);
+    }
+    function concluirArrasto(a) {
+      guias = [];
+      hist.push(a.antes); if (hist.length > 60) hist.shift();
+      reporAmbientes(a.amb); refazer(pl); mudou();
+    }
+    function cancelarArrasto(a) {
+      a.refs.forEach(m => { m.r.x = m.x; m.r.y = m.y; });
+      guias = []; soltar(a.presas);
+    }
+    function concluirTraco(traco) {
+      const { v, fechado } = contornoDoTraco(traco, 16 / s);
+      if (v.length < 2 || (v.length === 2 && dist(v[0], v[1]) * s < 30)) return desenhar();
+      // pontas encostam no que já existe
+      const fixos = new Set();
+      v.forEach(p => {
+        let q = null;
+        vertices().forEach(c => { if (dist(p, c) < 20 / s && (!q || dist(p, c) < dist(p, q))) q = c; });
+        q ||= paredeProxima(pl, p, 16 / s)?.q;
+        if (q) { Object.assign(p, P(q)); fixos.add(p); }
+      });
+      const lados = v.slice(1).map((p, i) => [v[i], p]);
+      if (fechado) lados.push([v[v.length - 1], v[0]]);
+      alinhar(lados, 18, fixos);
+      v.forEach(p => { if (!fixos.has(p)) { p.x = Math.round(p.x / 0.05) * 0.05; p.y = Math.round(p.y / 0.05) * 0.05; } });
+      guardar();
+      lados.forEach(([a, b]) => addParede(pl, a, b));
+      mudou();
+    }
+
     canvas.onpointerdown = e => {
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ponteiro já liberado */ }
       ptr.set(e.pointerId, local(e));
-      if (ptr.size === 1) gesto = { ini: local(e), ant: local(e), andou: false };
-      else if (gesto) gesto.andou = true;
+      if (ptr.size === 1) {
+        gesto = { ini: local(e), ant: local(e), andou: false };
+        if (modo === 'arrastar') gesto.pego = pegar(mundo(gesto.ini));
+        if (modo === 'mao') gesto.traco = [mundo(gesto.ini)];
+      } else if (gesto) {
+        // segundo dedo: é zoom, então desfaz o arrasto ou o traço começado
+        if (gesto.pego && gesto.andou) cancelarArrasto(gesto.pego);
+        gesto.pego = gesto.canto = gesto.traco = null;
+        gesto.andou = true;
+        desenhar();
+      }
     };
     canvas.onpointermove = e => {
       if (!ptr.has(e.pointerId)) return;
@@ -346,8 +530,13 @@ const PLANTA = (() => {
         desenhar();
       } else if (gesto) {
         const q = local(e);
-        if (dist(q, gesto.ini) > 10) gesto.andou = true;
-        if (gesto.andou) { ox += q.x - gesto.ant.x; oy += q.y - gesto.ant.y; desenhar(); }
+        if (dist(q, gesto.ini) > 12) gesto.andou = true;
+        if (gesto.andou) {
+          if (gesto.pego) { arrastar(gesto.pego, mundo(q)); gesto.canto = gesto.pego.canto; }
+          else if (gesto.traco) gesto.traco.push(mundo(q));
+          else { ox += q.x - gesto.ant.x; oy += q.y - gesto.ant.y; }
+          desenhar();
+        }
         gesto.ant = q;
       }
     };
@@ -355,7 +544,10 @@ const PLANTA = (() => {
       ptr.delete(e.pointerId);
       if (!ptr.size && gesto) {
         const g = gesto; gesto = null;
-        if (!g.andou && e.type === 'pointerup') toque(g.ini);
+        if (g.andou && g.pego) concluirArrasto(g.pego);
+        else if (g.andou && g.traco) concluirTraco(g.traco);
+        else if (!g.andou && e.type === 'pointerup') toque(g.ini);
+        else desenhar();
       }
     };
     canvas.onwheel = e => {
@@ -369,8 +561,15 @@ const PLANTA = (() => {
     ajustarTamanho(); enquadrar();
 
     return {
-      modo(m) { modo = m; ultimo = inicio = null; sel = null; desenhar(); },
+      modo(m) { modo = m; ultimo = inicio = null; sel = null; guias = []; desenhar(); },
       enquadrar,
+      esquadrar() {
+        if (!pl.paredes.length) return ui.avisar('Desenhe as paredes primeiro.');
+        guardar();
+        const n = esquadrar(pl);
+        mudou();
+        ui.avisar(n ? `Paredes alinhadas. ${n} continuam inclinadas (mais de 15°): arraste os cantos se precisar.` : 'Paredes alinhadas em ângulo reto.');
+      },
       desfazer() {
         const a = hist.pop();
         if (!a) return;
@@ -413,5 +612,5 @@ const PLANTA = (() => {
     return out;
   }
 
-  return { vazia, editor, primitivas, limites, dxf, regularizar, addParede, faces, esticar, dist };
+  return { vazia, editor, primitivas, limites, dxf, regularizar, addParede, faces, esticar, dist, esquadrar, contornoDoTraco };
 })();

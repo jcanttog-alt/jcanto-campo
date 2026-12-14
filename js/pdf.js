@@ -112,6 +112,11 @@ class PDF {
     this.pg.ops.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${(this.H - y - h).toFixed(2)} cm /I${i} Do Q`);
   }
 
+  /* Área clicável que abre um endereço. */
+  link(x, y, w, h, url) {
+    (this.pg.links ||= []).push({ r: [x, this.H - y - h, x + w, this.H - y], url });
+  }
+
   async output() {
     const enc = new TextEncoder(), partes = [], offs = [];
     let len = 0, n = 2;
@@ -159,7 +164,9 @@ class PDF {
     const kids = [];
     for (const p of this.paginas) {
       const id = ++n, cont = ++n;
-      obj(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.W} ${this.H}] /Resources << /Font << ${fontRefs.join(' ')} >> /XObject << ${imgRefs.join(' ')} >> >> /Contents ${cont} 0 R >>`);
+      const escPdf = u => String(u).replace(/[\\()]/g, '\\$&');
+      const notas = (p.links || []).map(l => `<< /Type /Annot /Subtype /Link /Rect [${l.r.map(v => v.toFixed(2)).join(' ')}] /Border [0 0 0] /A << /S /URI /URI (${escPdf(l.url)}) >> >>`);
+      obj(id, `<< /Type /Page${notas.length ? ` /Annots [${notas.join(' ')}]` : ''} /Parent 2 0 R /MediaBox [0 0 ${this.W} ${this.H}] /Resources << /Font << ${fontRefs.join(' ')} >> /XObject << ${imgRefs.join(' ')} >> >> /Contents ${cont} 0 R >>`);
       await comprimido(cont, '', enc.encode(p.ops.join('\n')));
       kids.push(`${id} 0 R`);
     }

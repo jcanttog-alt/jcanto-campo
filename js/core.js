@@ -28,14 +28,17 @@ function baixar(blob, nome) {
 const DB = (() => {
   let db;
   const open = () => db ? Promise.resolve(db) : new Promise((ok, no) => {
-    const r = indexedDB.open('jcanto-campo', 1);
+    const r = indexedDB.open('jcanto-campo', 2);
     r.onupgradeneeded = () => {
-      const d = r.result;
-      d.createObjectStore('visitas', { keyPath: 'id' });
-      d.createObjectStore('fotos', { keyPath: 'id' }).createIndex('visita', 'visitaId');
-      d.createObjectStore('config', { keyPath: 'k' });
+      const d = r.result, tem = n => d.objectStoreNames.contains(n);
+      if (!tem('visitas')) d.createObjectStore('visitas', { keyPath: 'id' });
+      if (!tem('fotos')) d.createObjectStore('fotos', { keyPath: 'id' }).createIndex('visita', 'visitaId');
+      if (!tem('config')) d.createObjectStore('config', { keyPath: 'k' });
+      // áudios e documentos anexados
+      if (!tem('arquivos')) d.createObjectStore('arquivos', { keyPath: 'id' }).createIndex('visita', 'visitaId');
     };
-    r.onsuccess = () => ok(db = r.result);
+    r.onblocked = () => no(new Error('Feche as outras abas do app e abra de novo.'));
+    r.onsuccess = () => { db = r.result; db.onversionchange = () => { db.close(); db = null; }; ok(db); };
     r.onerror = () => no(r.error);
   });
   const run = async (store, mode, fn) => {
@@ -57,6 +60,8 @@ const DB = (() => {
       r.onsuccess = () => r.result && o.put({ ...r.result, ...campos });
       return r;
     }),
+    arquivos: async (visitaId, classe) => (await run('arquivos', 'readonly', o => o.index('visita').getAll(visitaId)))
+      .filter(a => !classe || a.classe === classe).sort((a, b) => a.quando - b.quando),
     fotos: async visitaId => (await run('fotos', 'readonly', o => o.index('visita').getAll(visitaId)))
       .sort((a, b) => a.ordem - b.ordem),
   };
@@ -179,11 +184,13 @@ const ZIP = (() => {
     const out = new Map();
     let p = d.getUint32(e + 16, true);
     for (let i = 0, n = d.getUint16(e + 10, true); i < n; i++) {
-      if (d.getUint16(p + 10, true) !== 0) throw new Error('Use o ZIP exportado pelo próprio app (sem recompactar)');
+      const metodo = d.getUint16(p + 10, true);
+      if (metodo !== 0 && metodo !== 8) throw new Error('ZIP com compressão não reconhecida');
       const size = d.getUint32(p + 20, true), nl = d.getUint16(p + 28, true), local = d.getUint32(p + 42, true);
       const nome = dec.decode(u.subarray(p + 46, p + 46 + nl));
       const ini = local + 30 + d.getUint16(local + 26, true) + d.getUint16(local + 28, true);
-      out.set(nome, u.slice(ini, ini + size));
+      const bruto = u.slice(ini, ini + size);
+      out.set(nome, metodo === 8 ? new Uint8Array(await new Response(new Blob([bruto]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) : bruto);
       p += 46 + nl + d.getUint16(p + 30, true) + d.getUint16(p + 32, true);
     }
     return out;

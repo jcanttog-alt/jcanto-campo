@@ -26,6 +26,33 @@ const RELATORIO = (() => {
     return { bytes: new Uint8Array(await out.arrayBuffer()), w: c.width, h: c.height };
   }
 
+  /* Conteúdo comum ao PDF e ao Word. */
+  const NOTA_PLANTA = 'Croqui sem valor de projeto. Cotas em metros, conforme lançadas em campo; conferir as medidas com trena antes de usar em projeto ou laudo.';
+  const TIPOS = { vertice: 'Vértice', marco: 'Marco', benfeitoria: 'Benfeitoria', foto: 'Foto', outro: 'Outro' };
+  const dataBR = s => s && s.split('-').reverse().join('/');
+  function identificacao(visita) {
+    const d = visita.dados;
+    const l = visita.modo === 'per'
+      ? [['Processo nº', d.processo], ['Vara / Comarca', d.vara], ['Autor(es)', d.autor], ['Réu(s)', d.reu], ['Atuação', d.papel], ['Objeto da perícia', d.objeto], ['Endereço do imóvel', d.endereco],
+      ['Cidade / UF', d.cidade], ['Matrícula / registro', d.matricula], ['Data da diligência', dataBR(d.data)], ['Horário', d.hora], ['Presentes', d.presentes], ['Instrumentos utilizados', d.instrumentos], ['Condições do local', d.condicoes]]
+      : [['Cliente', d.cliente], ['Projeto', d.projeto], ['Serviço', d.servico], ['Endereço', d.endereco], ['Cidade / UF', d.cidade], ['Contato', d.contato], ['Data da visita', dataBR(d.data)], ['Horário', d.hora], ['Presentes', d.presentes], ['Objetivo', d.objeto]];
+    return l.filter(([, v]) => String(v || '').trim());
+  }
+  /* Ponto do imóvel: centro do levantamento ou a primeira foto com coordenada. */
+  const localizacao = (visita, fotos) => EXPORTA.centro(visita.pontos) || fotos.find(f => f.lat != null) || null;
+  const linhasPontos = g => g.todos.map(p => [p.nome, TIPOS[p.tipo] || p.tipo, br(p.E), br(p.N), `${p.lat.toFixed(7)}, ${p.lon.toFixed(7)}`, p.prec ? '± ' + br(p.prec, 1) + ' m (' + p.leituras + ')' : 'manual']);
+  const linhasLados = g => g.segmentos.map(s => [`${s.de} – ${s.para}`, GEO.dms(s.az), br(s.dist), s.confrontante || '—']);
+  const notaGPS = g => `Coordenadas UTM, fuso ${g.fuso}${g.sul ? 'S' : 'N'}, elipsoide GRS80 (SIRGAS 2000; o receptor do celular grava em WGS84, diferença desprezível nesta precisão). Azimutes de quadrícula. ${g.precisao ? `Posicionamento com GPS de navegação do celular, precisão informada pelo aparelho (mediana das leituras de cada ponto, quantidade entre parênteses) de até ± ${br(g.precisao, 1)} m.` : ''}${g.vertices.some(p => !p.prec) ? ' Há vértices com coordenadas digitadas manualmente: informar a fonte.' : ''} Não constitui georreferenciamento e não substitui levantamento com GNSS geodésico ou estação total.`;
+  function legenda(f, n, per, coordenadas) {
+    const l = [[`Foto ${n}${f.titulo ? ' · ' + f.titulo : ''}`, { f: 'b', size: 9, color: AZUL }]];
+    const add = (t, o) => t && l.push([t, o]);
+    add(f.obs, { size: 8.5 });
+    add(f.situacao && (per ? `Fonte da informação: ${f.situacao}${f.relator ? ' (' + f.relator + ')' : ''}` : f.situacao), { f: 'm', size: 8, color: '#C85F16' });
+    if (coordenadas) add(f.lat != null ? `${f.lat.toFixed(6)}, ${f.lon.toFixed(6)} (± ${br(f.prec, 0)} m)` : 'Sem coordenada', { size: 7.5, color: CINZA });
+    add(f.origem === 'galeria' ? `Importada da galeria · arquivo de ${dataHora(f.quando)}` : dataHora(f.quando), { size: 7.5, color: CINZA });
+    return l;
+  }
+
   async function gerar(visita, fotos, config, op) {
     const per = visita.modo === 'per', d = visita.dados;
     const doc = new PDF(await fontes());
@@ -87,17 +114,22 @@ const RELATORIO = (() => {
 
     cabecalho();
     secao('Identificação');
-    if (per) {
-      par('Processo nº', d.processo); par('Vara / Comarca', d.vara); par('Autor(es)', d.autor); par('Réu(s)', d.reu);
-      par('Atuação', d.papel); par('Objeto da perícia', d.objeto); par('Endereço do imóvel', d.endereco);
-      par('Cidade / UF', d.cidade); par('Matrícula / registro', d.matricula); par('Data da diligência', d.data && d.data.split('-').reverse().join('/'));
-      par('Horário', d.hora); par('Presentes', d.presentes); par('Instrumentos utilizados', d.instrumentos); par('Condições do local', d.condicoes);
-    } else {
-      par('Cliente', d.cliente); par('Projeto', d.projeto); par('Serviço', d.servico); par('Endereço', d.endereco);
-      par('Cidade / UF', d.cidade); par('Contato', d.contato); par('Data da visita', d.data && d.data.split('-').reverse().join('/'));
-      par('Horário', d.hora); par('Presentes', d.presentes); par('Objetivo', d.objeto);
+    identificacao(visita).forEach(([r, v]) => par(r, v));
+    const onde = localizacao(visita, fotos);
+    if (onde) {
+      const t = 'Ver a localização no Google Maps';
+      garantir(14);
+      doc.text(t, M, y, { size: 9, color: '#1155CC', f: 'm' });
+      doc.link(M, y - 9, doc.largura(t, 'm', 9), 12, EXPORTA.mapsURL(onde));
+      y += 14;
     }
     y += 6;
+
+    if (per && op.quesitos && String(d.quesitos || '').trim()) {
+      secao('Quesitos');
+      paragrafo(d.quesitos);
+      y += 8;
+    }
 
     if (op.anotacoes && visita.anotacoes.length) {
       secao('Anotações de campo');
@@ -142,8 +174,24 @@ const RELATORIO = (() => {
       doc.text(`${br(barra, barra < 1 ? 1 : 0)} m`, M + barra * k + 6, y, { size: 8 });
       if (areaTotal) doc.text(`Área desenhada: ${br(areaTotal)} m²`, doc.W - M, y, { f: 'm', size: 9, color: AZUL, align: 'right' });
       y += 14;
-      paragrafo('Croqui sem valor de projeto. Cotas em metros, conforme lançadas em campo; conferir as medidas com trena antes de usar em projeto ou laudo.', { size: 7.5, color: CINZA });
+      paragrafo(NOTA_PLANTA, { size: 7.5, color: CINZA });
       y += 8;
+    }
+
+    const croquis = (visita.croquis || []).filter(c => c.itens.length);
+    if (op.croqui && croquis.length) {
+      await DESENHOS.fontes(); // sem isso o texto do croqui sai em outra letra
+      for (const [n, c] of croquis.entries()) {
+        const tela = CROQUI.render(c);
+        const im = await jpeg(await DESENHOS.blobDe(tela), 1400, 0.88);
+        const k = Math.min(380 / im.w, 260 / im.h, 0.5), h = im.h * k;
+        if (!n) secao('Croquis de campo', h + 24);
+        garantir(h + 24);
+        doc.image(im, M + (larg - im.w * k) / 2, y - 6, im.w * k, h);
+        y += h + 6;
+        doc.text(c.nome, doc.W / 2, y, { size: 8, color: CINZA, align: 'center' });
+        y += 18;
+      }
     }
 
     const g = op.perimetro && GEO.calcular(visita.pontos);
@@ -177,11 +225,9 @@ const RELATORIO = (() => {
       y += lh * k + 40;
       if (g.vertices.length >= 3) par('Área / Perímetro', `${br(g.area)} m² (${br(g.area / 10000, 4)} ha) · ${br(g.perimetro)} m`);
       if (g.cruzado) paragrafo('ATENÇÃO: os lados do polígono se cruzam. A ordem dos vértices está incorreta e a área não é válida.', { f: 'b', color: '#A32020' });
-      tabela([['Ponto', 0.1], ['Tipo', 0.14], ['E (m)', 0.15], ['N (m)', 0.17], ['Latitude / Longitude', 0.33], ['Prec.', 0.11]],
-        g.todos.map(p => [p.nome, { vertice: 'Vértice', marco: 'Marco', benfeitoria: 'Benfeitoria', foto: 'Foto', outro: 'Outro' }[p.tipo] || p.tipo, br(p.E), br(p.N), `${p.lat.toFixed(7)}, ${p.lon.toFixed(7)}`, p.prec ? '± ' + br(p.prec, 1) + ' m (' + p.leituras + ')' : 'manual']));
-      if (g.segmentos.length) tabela([['Lado', 0.16], ['Azimute', 0.18], ['Distância (m)', 0.18], ['Confrontante', 0.48]],
-        g.segmentos.map(s => [`${s.de} – ${s.para}`, GEO.dms(s.az), br(s.dist), s.confrontante || '—']));
-      paragrafo(`Coordenadas UTM, fuso ${g.fuso}${g.sul ? 'S' : 'N'}, elipsoide GRS80 (SIRGAS 2000; o receptor do celular grava em WGS84, diferença desprezível nesta precisão). Azimutes de quadrícula. ${g.precisao ? `Posicionamento com GPS de navegação do celular, precisão informada pelo aparelho (mediana das leituras de cada ponto, quantidade entre parênteses) de até ± ${br(g.precisao, 1)} m.` : ''}${g.vertices.some(p => !p.prec) ? ' Há vértices com coordenadas digitadas manualmente: informar a fonte.' : ''} Não constitui georreferenciamento e não substitui levantamento com GNSS geodésico ou estação total.`, { size: 7.5, color: CINZA });
+      tabela([['Ponto', 0.1], ['Tipo', 0.14], ['E (m)', 0.15], ['N (m)', 0.17], ['Latitude / Longitude', 0.33], ['Prec.', 0.11]], linhasPontos(g));
+      if (g.segmentos.length) tabela([['Lado', 0.16], ['Azimute', 0.18], ['Distância (m)', 0.18], ['Confrontante', 0.48]], linhasLados(g));
+      paragrafo(notaGPS(g), { size: 7.5, color: CINZA });
       y += 8;
     }
 
@@ -193,12 +239,7 @@ const RELATORIO = (() => {
         for (const [j, f] of fotos.slice(i, i + col).entries()) {
           const im = await jpeg(f.arquivo, op.grande ? 1600 : 1000);
           const txt = [];
-          const add = (t, o) => t && doc.quebrar(t, o.f || 'r', o.size, cw - 12).forEach(l => txt.push([l, o]));
-          add(`Foto ${i + j + 1}${f.titulo ? ' · ' + f.titulo : ''}`, { f: 'b', size: 9, color: AZUL });
-          add(f.obs, { size: 8.5 });
-          add(f.situacao && (per ? `Fonte da informação: ${f.situacao}${f.relator ? ' (' + f.relator + ')' : ''}` : f.situacao), { f: 'm', size: 8, color: '#C85F16' });
-          if (op.coordenadas) add(f.lat != null ? `${f.lat.toFixed(6)}, ${f.lon.toFixed(6)} (± ${br(f.prec, 0)} m)` : 'Sem coordenada', { size: 7.5, color: CINZA });
-          add(f.origem === 'galeria' ? `Importada da galeria · arquivo de ${dataHora(f.quando)}` : dataHora(f.quando), { size: 7.5, color: CINZA });
+          legenda(f, i + j + 1, per, op.coordenadas).forEach(([t, o]) => doc.quebrar(t, o.f || 'r', o.size, cw - 12).forEach(l => txt.push([l, o])));
           linha.push({ im, txt });
         }
         const hTxt = Math.max(...linha.map(c => c.txt.reduce((s, [, o]) => s + o.size + 3, 0)));
@@ -259,5 +300,5 @@ const RELATORIO = (() => {
     });
     return doc.output();
   }
-  return { gerar };
+  return { gerar, jpeg, identificacao, localizacao, linhasPontos, linhasLados, notaGPS, legenda, NOTA_PLANTA };
 })();

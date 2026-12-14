@@ -93,3 +93,39 @@ dialog h3 { margin: 0 0 12px; font-size: 17px; font-weight: 500; color: var(--az
 .ar-info { position: absolute; top: calc(16px + env(safe-area-inset-top)); left: 12px; right: 12px; padding: 10px; background: rgba(36, 57, 86, .9); color: #fff; text-align: center; border-bottom: 3px solid var(--laranja); }
 .ar-mira { position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; margin: -3px; background: var(--laranja); border-radius: 50%; }
 .ar-botoes { position: absolute; bottom: calc(20px + env(safe-area-inset-bottom)); left: 8px; right: 8px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+
+/* versão 2 */
+h4 { margin: 18px 0 8px; font-size: 15px; font-weight: 500; color: var(--azul); }
+.versao { text-align: center; }
+.voz + .eco { display: block; margin-top: 4px; font-weight: 400; color: var(--laranja-escuro); }
+header .acao { font: inherit; color: var(--areia); background: none; border: 0; min-width: 44px; min-height: 44px; }
+.ferramentas button.cor { flex: 0 0 48px; }
+.ferramentas button.cor i { display: block; width: 22px; height: 22px; margin: auto; border-radius: 50%; }
+.ferramentas button.cor.ativa { background: #fff; border: 3px solid var(--laranja); }
+#ferr button { flex: 1 1 22%; }
+.fotos img.folha { object-fit: contain; background: #fff; border-bottom: 1px solid var(--linha); }
+.terreno { display: block; width: 100%; height: auto; background: #fff; border: 1px solid var(--linha); }
+a.b { text-decoration: none; }
+.ponto { align-items: flex-start; }
+.ponto .menu > summary { width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center; font-size: 22px; color: var(--azul); }
+.menu { position: relative; }
+.menu > summary { list-style: none; cursor: pointer; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu-itens { position: absolute; right: 0; top: calc(100% + 4px); z-index: 8; min-width: 230px; background: #fff; border: 1px solid var(--azul); border-radius: 2px; }
+#exportar { top: auto; bottom: calc(100% + 4px); }
+.menu-itens button, .menu-itens a, .ponto .menu-itens button { display: block; width: 100%; min-height: 46px; padding: 10px 14px; text-align: left; font: 15px Ubuntu, sans-serif; color: var(--azul); background: #fff; border: 0; border-bottom: 1px solid var(--linha); text-decoration: none; cursor: pointer; }
+.menu-itens > :last-child { border-bottom: 0; }
+.menu-itens button:disabled { opacity: .35; }
+.menu-itens .perigo, .ponto .menu-itens .perigo { color: #A32020; }
+.painel { margin-bottom: 12px; background: #fff; border: 1px solid var(--linha); border-radius: 2px; }
+.painel > summary { min-height: 46px; padding: 12px; font-weight: 500; font-size: 14px; color: var(--azul); cursor: pointer; }
+.painel .prefs { padding: 0 12px; }
+.sugestao { margin-bottom: 10px; padding: 8px 10px; background: #fff; border-radius: 2px; }
+.sugestao small { display: block; color: var(--cinza); }
+.anexo b, .anexo small { display: block; overflow-wrap: anywhere; }
+.audio audio { display: block; width: 100%; margin-top: 6px; }
+#rec.gravando { background: var(--laranja); border-color: var(--laranja); color: #fff; }
+dialog textarea { min-height: 96px; }
+#entrega h3 { overflow-wrap: anywhere; }
+header .menu > summary { display: flex; align-items: center; justify-content: center; font-size: 24px; color: var(--areia); }
+header .menu-itens .perigo { color: #A32020; }

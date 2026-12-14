@@ -2,6 +2,7 @@
 /* Telas e navegação. */
 
 (() => {
+  const VERSAO_APP = '2.0';
   const MODOS = {
     arq: {
       nome: 'Arquitetura', sub: 'Visitas técnicas e levantamentos',
@@ -19,16 +20,17 @@
         ['papel', 'Atuação', 'select', ['Perito do juízo', 'Assistente técnico', 'Perícia particular']],
         ['objeto', 'Objeto da perícia', 'area'], ['endereco', 'Endereço do imóvel'], ['cidade', 'Cidade / UF'], ['matricula', 'Matrícula / registro'],
         ['data', 'Data da diligência', 'date'], ['hora', 'Horário', 'time'], ['presentes', 'Presentes (partes, advogados, assistentes)', 'area'],
-        ['instrumentos', 'Instrumentos utilizados (marca e modelo)', 'area'], ['condicoes', 'Condições do local (clima, acesso)', 'area']],
+        ['instrumentos', 'Instrumentos utilizados (marca e modelo)', 'area'], ['condicoes', 'Condições do local (clima, acesso)', 'area'], ['quesitos', 'Quesitos', 'area']],
       equipamentos: ['Trena a laser', 'Trena de fibra 50 m', 'Receptor GPS / GNSS', 'Drone e baterias', 'Celular carregado e power bank', 'Piquetes e tinta de marcação', 'Prancheta e croqui', 'Cópia dos quesitos e do despacho', 'Matrícula / planta do imóvel', 'EPI (botas e perneira)', 'Água, protetor solar e repelente'],
       vazioObs: 'Descreva o que se vê. Ex.: cerca de arame com 4 fios',
     },
   };
   const PADRAO = { k: 'perfil', nome: 'Jander Canto', registro: 'Arquiteto e Urbanista · CAU/PA A320194-5', cidade: 'Óbidos - PA', telefone: '(93) 99142-8501', email: '' };
+  const PREF_PADRAO = { k: 'prefs', coord: 'dec', segundos: 15, tipo: 'vertice', shp: 'geo', confirmar: true, driveClientId: '' };
   const PONTOS = { vertice: 'Vértice da divisa', marco: 'Marco', benfeitoria: 'Benfeitoria', foto: 'Ponto de foto', outro: 'Outro' };
 
   const view = $('#view'), barra = $('#barra');
-  let visita = null, editorPlanta = null, urls = [], fila = Promise.resolve();
+  let visita = null, editorPlanta = null, editorCroqui = null, gravacao = null, pref = { ...PREF_PADRAO }, urls = [], fila = Promise.resolve();
 
   const salvar = () => {
     if (!visita) return fila;
@@ -37,20 +39,23 @@
     return fila = fila.then(() => DB.put('visitas', v)).catch(e => avisar('Não foi possível salvar: ' + e.message + '. Exporte um backup e libere espaço.'));
   };
   const perfil = async () => ({ ...PADRAO, ...(await DB.get('config', 'perfil')) });
+  const salvarPref = () => DB.put('config', pref).catch(e => avisar(e.message));
   const urlDe = blob => { const u = URL.createObjectURL(blob); urls.push(u); return u; };
+  const entregar = (blob, nome) => ENTREGA.abrir(blob, nome, pref, avisar);
+  const nomeBase = () => slug(MODOS[visita.modo].titulo(visita.dados));
 
   /* ---------- diálogos ---------- */
   function avisar(msg) {
     const t = $('#toast');
     t.textContent = msg; t.hidden = false;
-    clearTimeout(t._id); t._id = setTimeout(() => t.hidden = true, 4500);
+    clearTimeout(t._id); t._id = setTimeout(() => t.hidden = true, Math.max(4500, msg.length * 70));
   }
   let fecharDialogo = null;
   function perguntar(titulo, campos, apagavel = false, ok = 'Confirmar') {
     return new Promise(res => {
       const d = $('#dialogo');
       d.innerHTML = `<form><h3>${esc(titulo)}</h3>
-        ${campos.map(c => `<label>${esc(c.r)}<input name="${c.n}" value="${esc(c.v)}" inputmode="${c.modo || 'text'}" autocomplete="off"></label>`).join('')}
+        ${campos.map(c => `<label>${esc(c.r)}${c.linhas ? `<textarea name="${c.n}" rows="${c.linhas}">${esc(c.v)}</textarea>` : `<input name="${c.n}" value="${esc(c.v)}" inputmode="${c.modo || 'text'}" autocomplete="off">`}</label>`).join('')}
         <div class="linha">${apagavel ? '<button class="b perigo" value="apagar">Apagar</button>' : ''}
         <span class="esp"></span><button class="b" value="cancelar" formnovalidate>Cancelar</button><button class="b forte" value="ok" data-ok>${esc(ok)}</button></div></form>`;
       const form = d.querySelector('form');
@@ -66,7 +71,7 @@
       fecharDialogo = () => fim('cancelar');
       // Resolve no próprio envio: o evento "close" do <dialog> pode atrasar ou nem chegar.
       form.onsubmit = e => { e.preventDefault(); fim(e.submitter?.value); };
-      form.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); form.querySelector('[data-ok]').click(); } };
+      form.onkeydown = e => { if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); form.querySelector('[data-ok]').click(); } };
       d.oncancel = e => { e.preventDefault(); fim('cancelar'); };
       d.showModal();
       d.querySelector('input')?.select();
@@ -74,26 +79,20 @@
   }
   const confirmar = async (titulo, ok = 'Apagar') => !!(await perguntar(titulo, [], false, ok));
 
+  /* menus suspensos: abrir um fecha os outros; tocar fora fecha todos */
+  document.addEventListener('click', e => {
+    document.querySelectorAll('details.menu[open]').forEach(m => { if (!m.contains(e.target) || e.target.closest('.menu-itens button, .menu-itens a')) m.open = false; });
+  });
+
   /* ---------- ditado por voz ---------- */
-  const Voz = window.SpeechRecognition || window.webkitSpeechRecognition;
   const campoTexto = (nome, rotulo, valor, dica = '') => `<label>${esc(rotulo)}
     <span class="voz"><textarea name="${nome}" rows="3" placeholder="${esc(dica)}">${esc(valor)}</textarea>
-    ${Voz ? '<button type="button" class="mic" aria-label="Ditar">🎤</button>' : ''}</span></label>`;
-  let reco = null;
+    <button type="button" class="mic" aria-label="Ditar por voz">🎤</button></span></label>`;
   document.addEventListener('click', e => {
     const b = e.target.closest('.mic');
     if (!b) return;
     e.preventDefault();
-    if (reco) return reco.stop();
-    const ta = b.parentElement.querySelector('textarea');
-    reco = new Voz(); reco.lang = 'pt-BR'; reco.continuous = false;
-    reco.onresult = ev => {
-      ta.value = (ta.value ? ta.value.trimEnd() + ' ' : '') + ev.results[0][0].transcript;
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    reco.onerror = () => avisar('Ditado indisponível (costuma precisar de internet). Use o microfone do teclado.');
-    reco.onend = () => { b.classList.remove('gravando'); reco = null; };
-    b.classList.add('gravando'); reco.start();
+    VOZ.ditar(b, b.parentElement.querySelector('textarea'), avisar);
   });
 
   /* ---------- moldura ---------- */
@@ -111,7 +110,8 @@
         <span><b>${m.nome}</b><small>${m.sub}</small></span><em>${vs.filter(v => v.modo === k).length}</em></a>`).join('')}
       <label class="b largo arquivo">Restaurar backup (.zip)<input type="file" accept=".zip,application/zip" id="imp"></label>
       <p class="nota">Os dados ficam somente neste aparelho. Ao fim de cada visita, exporte o backup.</p>
-      ${await navigator.storage?.persisted?.() ? '' : '<p class="nota">O navegador ainda não garante a guarda destes dados. Instale o app na tela inicial e não limpe os dados do navegador.</p>'}`;
+      ${await navigator.storage?.persisted?.() ? '' : '<p class="nota">O navegador ainda não garante a guarda destes dados. Instale o app na tela inicial e não limpe os dados do navegador.</p>'}
+      <p class="nota versao">Versão ${VERSAO_APP}</p>`;
     $('#imp').onchange = e => e.target.files[0] && importar(e.target.files[0]);
   }
 
@@ -129,7 +129,7 @@
         id: uid(), modo, criado: Date.now(),
         dados: { data: `${agora.getFullYear()}-${p2(agora.getMonth() + 1)}-${p2(agora.getDate())}`, hora: `${p2(agora.getHours())}:${p2(agora.getMinutes())}` },
         equipamentos: m.equipamentos.map(nome => ({ id: uid(), nome, ok: false })),
-        anotacoes: [], planta: PLANTA.vazia(), pontos: [],
+        anotacoes: [], planta: PLANTA.vazia(), pontos: [], croquis: [],
       };
       await salvar();
       location.hash = `#/v/${visita.id}/dados`;
@@ -146,17 +146,20 @@
       ${bloco('dados', 'Dados', visita.modo === 'per' ? 'Processo e diligência' : 'Cliente e projeto')}
       ${bloco('fotos', 'Fotos', `${fotos.length} registrada(s)`)}
       ${bloco('planta', 'Planta baixa', `${visita.planta.paredes.length} parede(s)`)}
+      ${bloco('croquis', 'Croqui à mão', `${visita.croquis.length} folha(s)`)}
       ${bloco('gps', 'Terreno por GPS', `${visita.pontos.length} ponto(s)`)}
       ${bloco('equipamentos', 'Equipamentos', `${feitos} de ${visita.equipamentos.length} prontos`)}
       ${bloco('notas', 'Anotações', `${visita.anotacoes.length} nota(s)`)}
-      ${bloco('relatorio', 'Relatório PDF', 'Gerar e compartilhar')}
+      ${visita.modo === 'per' ? bloco('importar', 'Importar processo', 'Preenche os dados') : ''}
+      ${bloco('relatorio', 'Relatório', 'PDF ou Word')}
       </div>
       <button class="b largo" id="exp">Exportar backup (.zip)</button>
       <button class="b largo perigo" id="apagar">Apagar esta ${visita.modo === 'per' ? 'perícia' : 'visita'}</button>`;
     $('#exp').onclick = () => exportar(fotos);
     $('#apagar').onclick = async () => {
-      if (!await confirmar('Apagar os dados e as fotos? Não há como desfazer.')) return;
+      if (!await confirmar('Apagar os dados, as fotos e os anexos? Não há como desfazer.')) return;
       for (const f of fotos) await DB.del('fotos', f.id);
+      for (const a of await DB.arquivos(visita.id)) await DB.del('arquivos', a.id);
       await fila; await DB.del('visitas', visita.id);
       const modo = visita.modo; visita = null; location.hash = '#/m/' + modo;
     };
@@ -165,7 +168,8 @@
   function telaDados() {
     const m = MODOS[visita.modo], d = visita.dados;
     topo('Dados', '#/v/' + visita.id);
-    view.innerHTML = `<form id="f">${m.campos.map(([n, r, t, ops]) => {
+    view.innerHTML = `${visita.modo === 'per' ? `<a class="b largo" href="#/v/${visita.id}/importar">Preencher a partir de documento do processo</a>` : ''}
+      <form id="f">${m.campos.map(([n, r, t, ops]) => {
       if (t === 'area') return campoTexto(n, r, d[n] || '');
       if (t === 'select') return `<label>${r}<select name="${n}"><option value=""></option>${ops.map(o => `<option ${d[n] === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>`;
       return `<label>${r}<input name="${n}" type="${t || 'text'}" value="${esc(d[n] || '')}"></label>`;
@@ -173,6 +177,75 @@
     const f = $('#f');
     f.onsubmit = e => e.preventDefault();
     f.oninput = e => { if (e.target.name) { d[e.target.name] = e.target.value; salvar(); } };
+  }
+
+  /* ---------- importação de documentos do processo ---------- */
+  async function telaImportar() {
+    const anexos = await DB.arquivos(visita.id, 'anexo'), id = visita.id;
+    topo('Importar processo', `#/v/${id}/dados`);
+    view.innerHTML = `<p class="nota">O documento é lido no próprio aparelho: nada é enviado para fora. Folha digitalizada como imagem não tem texto e não pode ser lida.</p>
+      <label class="b forte largo arquivo">Escolher documento (PDF, Word ou texto)<input type="file" multiple id="doc" accept=".pdf,.docx,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label>
+      <label>Ou cole aqui o texto copiado do processo<textarea id="colado" rows="4"></textarea></label>
+      <button class="b largo" id="ler">Analisar o texto colado</button>
+      <div id="achados"></div>
+      ${anexos.length ? '<h4>Documentos guardados nesta perícia</h4>' : ''}
+      ${anexos.map(a => `<div class="item anexo" data-id="${a.id}"><b>${esc(a.nome)}</b><small>${br(a.blob.size / 1024, 0)} KB · ${dataHora(a.quando)}</small>
+        <div class="linha"><button class="b cresce" data-a="abrir">Abrir</button><button class="b" data-a="reler">Analisar</button><button class="b perigo" data-a="apagar">Apagar</button></div></div>`).join('')}`;
+
+    const sugerir = texto => {
+      const alvo = $('#achados');
+      if (!alvo || visita?.id !== id) return;
+      if (texto.replace(/\s/g, '').length < 40) return alvo.innerHTML = '<p class="alerta">Não há texto para ler. Se for um documento escaneado (imagem), digite os dados ou cole o texto de outra fonte.</p>';
+      const achados = IMPORTAR.analisar(texto), campos = MODOS.per.campos.filter(([n]) => achados[n]);
+      if (!campos.length) return alvo.innerHTML = '<p class="alerta">Li o documento, mas não reconheci nenhum dado. Preencha a aba Dados à mão.</p>';
+      alvo.innerHTML = `<h4>Encontrado no documento</h4><p class="nota">Confira cada item. Só o que estiver marcado será gravado.</p>
+        <form id="sug">${campos.map(([n, r]) => {
+        const atual = String(visita.dados[n] || '').trim(), longo = n === 'quesitos';
+        return `<div class="sugestao"><label class="opc"><input type="checkbox" data-n="${n}" ${atual || n === 'data' ? '' : 'checked'}>${r}</label>
+            ${atual ? `<small>Atual: ${esc(atual.slice(0, 120))}</small>` : ''}
+            <textarea name="${n}" rows="${longo ? 8 : 2}">${esc(achados[n])}</textarea></div>`;
+      }).join('')}<button class="b forte largo">Aplicar os marcados</button></form>`;
+      $('#sug').onsubmit = e => {
+        e.preventDefault();
+        const marcados = [...e.target.querySelectorAll('[data-n]:checked')];
+        marcados.forEach(c => { visita.dados[c.dataset.n] = e.target.elements[c.dataset.n].value.trim(); });
+        salvar(); avisar(`${marcados.length} campo(s) preenchido(s).`);
+        location.hash = `#/v/${id}/dados`;
+      };
+      alvo.scrollIntoView({ behavior: 'smooth' });
+    };
+    const lerArquivos = async arquivos => {
+      $('#achados').innerHTML = '<p class="nota">Lendo…</p>';
+      const textos = [], erros = [];
+      for (const a of arquivos) {
+        try { textos.push(await IMPORTAR.texto(a)); } catch (e) { erros.push(`${a.name}: ${e.message}`); }
+      }
+      sugerir(textos.join('\n'));
+      if (erros.length) avisar(erros.join(' '));
+    };
+
+    $('#doc').onchange = async e => {
+      const escolhidos = [...e.target.files];
+      if (!escolhidos.length) return;
+      let novos = 0;
+      for (const a of escolhidos) {
+        try {
+          const hash = await sha256(a);
+          if (anexos.some(x => x.hash && x.hash === hash)) continue;
+          await DB.put('arquivos', { id: uid(), visitaId: id, classe: 'anexo', nome: a.name, blob: a, hash, quando: Date.now() });
+          novos++;
+        } catch (err) { avisar('Não foi possível guardar o documento: ' + err.message); }
+      }
+      if (novos) await telaImportar();
+      lerArquivos(escolhidos);
+    };
+    $('#ler').onclick = () => sugerir($('#colado').value);
+    view.querySelectorAll('.anexo').forEach(el => el.onclick = async e => {
+      const acao = e.target.closest('button')?.dataset.a, a = anexos.find(x => x.id === el.dataset.id);
+      if (acao === 'abrir') entregar(a.blob, a.nome);
+      if (acao === 'reler') lerArquivos([new File([a.blob], a.nome, { type: a.blob.type })]);
+      if (acao === 'apagar' && await confirmar('Apagar este documento do app?')) { await DB.del('arquivos', a.id); rotear(); }
+    });
   }
 
   /* ---------- fotos ---------- */
@@ -216,7 +289,7 @@
             const onde = { lat: c.latitude, lon: c.longitude, prec: c.accuracy };
             await DB.patch('fotos', id, onde);
             const el = $('#coord');
-            if (el && el.dataset.id === id) el.textContent = textoCoord(onde);
+            if (el && el.dataset.id === id) el.innerHTML = textoCoord(onde);
           }).catch(e => avisar('Não foi possível gravar a coordenada: ' + e.message));
           return;
         }
@@ -225,7 +298,22 @@
     rotear();
   }
 
-  const textoCoord = f => f.lat != null ? `${f.lat.toFixed(6)}, ${f.lon.toFixed(6)} (± ${br(f.prec, 0)} m)` : 'Sem coordenada';
+  /* coordenada no formato escolhido nas preferências */
+  function gms(v, pos, neg) {
+    const t = Math.round(Math.abs(v) * 360000), d = Math.floor(t / 360000), m = Math.floor(t % 360000 / 6000);
+    return `${d}°${String(m).padStart(2, '0')}'${((t % 6000) / 100).toFixed(2).padStart(5, '0')}"${v < 0 ? neg : pos}`;
+  }
+  function formatar(p) {
+    if (pref.coord === 'gms') return `${gms(p.lat, 'N', 'S')} ${gms(p.lon, 'L', 'O')}`;
+    if (pref.coord === 'utm') { const z = GEO.fuso(p.lon), u = GEO.utm(p.lat, p.lon, z); return `${z}${p.lat < 0 ? 'S' : 'N'} E ${br(u.E)} N ${br(u.N)}`; }
+    return `${p.lat.toFixed(7)}, ${p.lon.toFixed(7)}`;
+  }
+  const ancora = (p, rotulo, texto, classe = '') => {
+    const url = EXPORTA.linkMapa(p, rotulo);
+    // "geo:" abre o app de mapas direto; em nova aba sobraria uma página em branco
+    return `<a class="${classe}" href="${esc(url)}" ${url.startsWith('geo:') ? '' : 'target="_blank" rel="noopener"'}>${texto}</a>`;
+  };
+  const textoCoord = f => f.lat != null ? `${esc(formatar(f))} (± ${br(f.prec, 0)} m) · ${ancora(f, 'Foto', 'Abrir no Maps')}` : 'Sem coordenada';
 
   async function telaFotos() {
     const fotos = await DB.fotos(visita.id);
@@ -271,23 +359,27 @@
   /* ---------- planta ---------- */
   async function telaPlanta() {
     topo('Planta baixa', '#/v/' + visita.id);
-    const temAR = await AR.disponivel();
+    const rota = location.hash, temAR = await AR.disponivel();
     // o canvas não redesenha sozinho quando a fonte chega: carrega antes
-    await Promise.all(['400 12px Ubuntu', '500 12px Ubuntu', '700 13px Ubuntu'].map(t => document.fonts.load(t))).catch(() => { });
+    await DESENHOS.fontes();
+    if (location.hash !== rota) return;
     view.innerHTML = `<div class="planta">
       <div class="ferramentas" id="ferr">
-        ${[['mover', 'Mover / editar'], ['parede', 'Parede'], ['retangulo', 'Ambiente por medida'], ['porta', 'Porta'], ['janela', 'Janela'], ['nome', 'Nome']]
+        ${[['mover', 'Editar'], ['arrastar', 'Arrastar'], ['mao', 'À mão'], ['parede', 'Parede'], ['retangulo', 'Por medida'], ['porta', 'Porta'], ['janela', 'Janela'], ['nome', 'Nome']]
         .map(([m, t], i) => `<button data-m="${m}" class="${i ? '' : 'ativa'}">${t}</button>`).join('')}
       </div>
-      <div class="status"><span id="st"></span><span id="dica">Arraste para mover, dois dedos para zoom, toque para editar.</span></div>
+      <div class="status"><span id="st"></span><span id="dica"></span></div>
       <canvas id="cv"></canvas>
       <div class="ferramentas">
-        <button id="ar1">Medir com a câmera (AR)</button><button id="desf">Desfazer</button><button id="enq">Enquadrar</button><button id="dxf">Exportar DXF</button>
+        <button id="esq">Alinhar 90°</button><button id="desf">Desfazer</button><button id="enq">Enquadrar</button><button id="ar1">Medir (AR)</button><button id="dxf">DXF</button>
       </div></div>`;
     const dicas = {
-      mover: 'Toque numa parede para digitar a medida da trena.', parede: 'Toque canto por canto. Toque no último ponto para encerrar.',
+      mover: 'Toque numa medida ou numa parede para digitar o valor da trena.', arrastar: 'Arraste um canto ou uma parede. Ela encaixa em ângulo reto quando chega perto.',
+      mao: 'Desenhe o contorno com um dedo: os traços viram paredes retas. Dois dedos movem.',
+      parede: 'Toque canto por canto. Toque no último ponto para encerrar.',
       retangulo: 'Toque onde fica o canto superior esquerdo.', porta: 'Toque na parede.', janela: 'Toque na parede.', nome: 'Toque dentro do ambiente.',
     };
+    $('#dica').textContent = dicas.mover;
     editorPlanta = PLANTA.editor($('#cv'), visita.planta, { perguntar, avisar, salvar, status: t => $('#st').textContent = t });
     $('#ferr').onclick = e => {
       const b = e.target.closest('button');
@@ -296,14 +388,15 @@
       $('#dica').textContent = dicas[b.dataset.m];
       editorPlanta.modo(b.dataset.m);
     };
+    $('#esq').onclick = () => editorPlanta.esquadrar();
     $('#desf').onclick = () => editorPlanta.desfazer();
     $('#enq').onclick = () => editorPlanta.enquadrar();
     $('#dxf').onclick = () => {
       if (!visita.planta.paredes.length) return avisar('Desenhe a planta antes de exportar.');
-      baixar(new Blob([PLANTA.dxf(visita.planta)], { type: 'application/dxf' }), `planta-${slug(MODOS[visita.modo].titulo(visita.dados))}.dxf`);
+      entregar(new Blob([PLANTA.dxf(visita.planta)], { type: 'application/dxf' }), `planta-${nomeBase()}.dxf`);
     };
     $('#ar1').onclick = async () => {
-      if (!temAR) return avisar('Este aparelho ou navegador não tem medição em AR. É preciso Chrome no Android com ARCore, em endereço https. Desenhe à mão ou use "Ambiente por medida".');
+      if (!temAR) return avisar('Este aparelho ou navegador não tem medição em AR. É preciso Chrome no Android com ARCore, em endereço https. Desenhe à mão ou use "Por medida".');
       try {
         const pts = await AR.medir();
         if (!pts) return;
@@ -312,6 +405,70 @@
         editorPlanta.addContorno(PLANTA.regularizar(pts, /^s/i.test(r.esq.trim())), r.nome.trim());
         avisar('Medida em AR é aproximada. Confira cada parede com a trena.');
       } catch (e) { avisar(e.message); }
+    };
+  }
+
+  /* ---------- croqui à mão ---------- */
+  async function telaCroquis() {
+    await DESENHOS.fontes();
+    topo('Croqui à mão', '#/v/' + visita.id);
+    const l = visita.croquis;
+    view.innerHTML = `<button class="b forte largo" id="novo">+ Nova folha</button>
+      <div class="fotos">${l.map(c => `<a href="#/v/${visita.id}/croqui/${c.id}"><img class="folha" src="${CROQUI.render(c, 360).toDataURL()}" alt=""><span>${esc(c.nome)}</span></a>`).join('')}</div>
+      ${l.length ? '' : '<p class="vazio">Nenhuma folha ainda.</p>'}`;
+    $('#novo').onclick = () => {
+      let n = 1;
+      while (l.some(c => c.nome === 'Croqui ' + n)) n++;
+      const c = { id: uid(), nome: 'Croqui ' + n, itens: [] };
+      l.push(c); salvar();
+      location.hash = `#/v/${visita.id}/croqui/${c.id}`;
+    };
+  }
+
+  async function telaCroqui(id) {
+    const c = visita.croquis.find(x => x.id === id);
+    if (!c) return location.replace(`#/v/${visita.id}/croquis`);
+    topo(c.nome, `#/v/${visita.id}/croquis`, `<details class="menu" id="mais"><summary class="acao" aria-label="Opções da folha">⋮</summary><div class="menu-itens">
+      <button data-a="nome">Renomear</button><button data-a="img">Exportar imagem</button><button data-a="limpar">Limpar desenho</button><button data-a="apagar" class="perigo">Apagar folha</button></div></details>`);
+    const rota = location.hash;
+    await DESENHOS.fontes();
+    if (location.hash !== rota) return;
+    const botao = (grupo, valor, texto, ativo) => `<button data-${grupo}="${valor}" class="${ativo ? 'ativa' : ''}">${texto}</button>`;
+    view.innerHTML = `<div class="planta">
+      <div class="ferramentas" id="ferr">${botao('f', 'caneta', 'Caneta', true)}${botao('f', 'reta', 'Reta')}${botao('f', 'texto', 'Medida / texto')}${botao('f', 'borracha', 'Borracha')}</div>
+      <div class="status"><span id="st"></span><span>Um dedo desenha, dois movem. Toque numa medida para alterar.</span></div>
+      <canvas id="cv"></canvas>
+      <div class="ferramentas" id="estilo">
+        ${[['#14202E', 'Preto'], ['#243956', 'Azul'], ['#EE7828', 'Laranja']].map(([cor, n], i) => `<button data-c="${cor}" class="cor ${i ? '' : 'ativa'}" aria-label="${n}"><i style="background:${cor}"></i></button>`).join('')}
+        <button data-e="2.5" class="ativa">Fino</button><button data-e="6">Grosso</button><button id="desf">Desfazer</button><button id="enq">Enquadrar</button>
+      </div></div>`;
+    editorCroqui = CROQUI.editor($('#cv'), c, { perguntar, avisar, salvar, status: t => $('#st').textContent = t });
+    const marcar = (b, sel) => { document.querySelectorAll(sel).forEach(x => x.classList.remove('ativa')); b.classList.add('ativa'); };
+    $('#ferr').onclick = e => { const b = e.target.closest('button'); if (b) { marcar(b, '#ferr button'); editorCroqui.ferramenta(b.dataset.f); } };
+    $('#estilo').onclick = e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.c) { marcar(b, '#estilo [data-c]'); editorCroqui.cor(b.dataset.c); }
+      else if (b.dataset.e) { marcar(b, '#estilo [data-e]'); editorCroqui.espessura(+b.dataset.e); }
+      else if (b.id === 'desf') editorCroqui.desfazer();
+      else if (b.id === 'enq') editorCroqui.enquadrar();
+    };
+    $('#mais').onclick = async e => {
+      const a = e.target.closest('button')?.dataset.a;
+      if (a === 'limpar') editorCroqui.limpar();
+      if (a === 'img') {
+        if (!c.itens.length) return avisar('A folha está em branco.');
+        entregar(await DESENHOS.blobDe(CROQUI.render(c, 2000)), `${slug(c.nome)}-${nomeBase()}.png`);
+      }
+      if (a === 'nome') {
+        const r = await perguntar('Nome da folha', [{ n: 'nome', r: 'Nome', v: c.nome }]);
+        if (!r || !r.nome.trim()) return;
+        c.nome = r.nome.trim(); barra.querySelector('strong').textContent = c.nome; salvar();
+      }
+      if (a === 'apagar' && await confirmar('Apagar esta folha?')) {
+        visita.croquis.splice(visita.croquis.indexOf(c), 1); salvar();
+        location.hash = `#/v/${visita.id}/croquis`;
+      }
     };
   }
 
@@ -335,21 +492,60 @@
     });
   }
 
-  function telaGPS() {
+  const opcoes = (lista, atual) => lista.map(([v, t]) => `<option value="${v}" ${String(atual) === String(v) ? 'selected' : ''}>${t}</option>`).join('');
+  const formPref = () => `<form class="prefs">
+    <label>Mostrar coordenadas em<select name="coord">${opcoes([['dec', 'Graus decimais'], ['gms', 'Graus, minutos e segundos'], ['utm', 'UTM']], pref.coord)}</select></label>
+    <label>Tempo de leitura por ponto<select name="segundos">${opcoes([[5, '5 segundos'], [15, '15 segundos'], [30, '30 segundos'], [60, '1 minuto']], pref.segundos)}</select></label>
+    <label>Tipo de ponto padrão<select name="tipo">${opcoes(Object.entries(PONTOS), pref.tipo)}</select></label>
+    <label>Coordenadas do Shapefile<select name="shp">${opcoes([['geo', 'Geográficas SIRGAS 2000'], ['utm', 'UTM SIRGAS 2000']], pref.shp)}</select></label>
+    <label class="opc"><input type="checkbox" name="confirmar" ${pref.confirmar ? 'checked' : ''}>Perguntar antes de excluir ponto</label></form>`;
+  function ligarPref(depois) {
+    const f = view.querySelector('form.prefs');
+    f.onsubmit = e => e.preventDefault();
+    f.onchange = async e => {
+      const n = e.target.name;
+      pref[n] = e.target.type === 'checkbox' ? e.target.checked : n === 'segundos' ? +e.target.value : e.target.value;
+      await salvarPref();
+      depois?.();
+    };
+  }
+
+  async function telaGPS() {
+    const rota = location.hash;
+    await DESENHOS.fontes();
+    if (location.hash !== rota) return;
     topo('Terreno por GPS', '#/v/' + visita.id);
-    const pts = visita.pontos, g = GEO.calcular(pts);
-    view.innerHTML = `<p class="nota">Fique parado em cada ponto. O app faz a média das leituras de 15 segundos. Marque os vértices na ordem do contorno.</p>
-      <div class="linha"><select id="tipo">${Object.entries(PONTOS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>
+    const pts = visita.pontos, g = GEO.calcular(pts), meio = EXPORTA.centro(pts);
+    view.innerHTML = `<details class="painel" id="pp"><summary>Preferências do levantamento</summary>${formPref()}</details>
+      <p class="nota">Fique parado em cada ponto. O app faz a média das leituras de ${pref.segundos} segundos. Marque os vértices na ordem do contorno.</p>
+      <div class="linha"><select id="tipo">${opcoes(Object.entries(PONTOS), pref.tipo)}</select>
       <button class="b forte cresce" id="marcar">Marcar ponto aqui</button></div>
       <p id="prog" class="nota"></p>
       ${g && g.vertices.length >= 3 ? `<div class="resumo"><b>${br(g.area)} m²</b> (${br(g.area / 10000, 4)} ha) · perímetro ${br(g.perimetro)} m<br>
         <small>${g.precisao ? `Aproximado. Precisão do aparelho: até ± ${br(g.precisao, 1)} m.` : 'Calculado a partir de coordenadas digitadas.'}</small></div>` : ''}
       ${g && g.cruzado ? '<p class="alerta">Os lados se cruzam: corrija a ordem dos vértices.</p>' : ''}
+      ${g ? `<div id="mapa"></div>
+        <div class="linha">${ancora(meio, 'Imóvel', 'Abrir no Google Maps', 'b cresce')}<button class="b" id="copiar">Copiar link</button></div>
+        <p class="nota">O desenho acima funciona sem internet. No app Google Maps o local aparece sem sinal se a área tiver sido baixada antes (toque na sua foto › Mapas off-line).</p>` : ''}
       ${pts.map((p, i) => `<div class="item ponto" data-i="${i}"><button class="abre"><b>${esc(p.nome)}</b> ${PONTOS[p.tipo]}
-        <small>${p.lat.toFixed(7)}, ${p.lon.toFixed(7)} · ${p.prec ? '± ' + br(p.prec, 1) + ' m (' + p.leituras + ' leit.)' : 'digitado'}${p.confrontante ? ' · conf. ' + esc(p.confrontante) : ''}</small></button>
-        <button class="sobe" ${i ? '' : 'disabled'} aria-label="Subir">↑</button></div>`).join('')}
+        <small>${esc(formatar(p))}<br>${p.prec ? '± ' + br(p.prec, 1) + ' m (' + p.leituras + ' leit.)' : 'digitado'}${p.confrontante ? ' · conf. ' + esc(p.confrontante) : ''}</small></button>
+        <details class="menu"><summary aria-label="Opções do ponto ${esc(p.nome)}">⋮</summary><div class="menu-itens">
+          <button data-a="editar">Editar</button>
+          ${ancora(p, p.nome, 'Abrir no Google Maps')}
+          <button data-a="sobe" ${i ? '' : 'disabled'}>Mover para cima</button>
+          <button data-a="desce" ${i < pts.length - 1 ? '' : 'disabled'}>Mover para baixo</button>
+          <button data-a="excluir" class="perigo">Excluir ponto</button></div></details></div>`).join('')}
       <div class="linha"><button class="b cresce" id="manual">Digitar coordenada</button>
-      <button class="b" id="csv">CSV</button><button class="b" id="gpx">GPX</button></div>`;
+      <details class="menu"><summary class="b">Exportar ▾</summary><div class="menu-itens" id="exportar">
+        <button data-x="kml">KML (Google Earth / Maps)</button><button data-x="shp">Shapefile (.zip)</button><button data-x="gpx">GPX</button><button data-x="csv">CSV</button></div></details></div>
+      ${pts.length ? '<button class="b largo perigo" id="limpar">Excluir todos os pontos</button>' : ''}`;
+    ligarPref(() => telaGPS().then(() => { const d = $('#pp'); if (d) d.open = true; }));
+    if (g) {
+      const c = DESENHOS.terreno(g, 360, 3);
+      c.className = 'terreno';
+      $('#mapa').appendChild(c);
+      $('#copiar').onclick = () => navigator.clipboard?.writeText(EXPORTA.mapsURL(meio)).then(() => avisar('Link copiado.'), () => avisar(EXPORTA.mapsURL(meio)));
+    }
     const proximoNome = tipo => {
       const pre = { vertice: 'P', marco: 'M', benfeitoria: 'B', foto: 'F', outro: 'X' }[tipo];
       let n = 1;
@@ -358,13 +554,13 @@
     };
     const novo = (dados, tipo) => { pts.push({ nome: proximoNome(tipo), tipo, confrontante: '', quando: Date.now(), ...dados }); salvar(); rotear(); };
     $('#marcar').onclick = async e => {
-      const b = e.target, tipo = $('#tipo').value, rota = location.hash;
+      const b = e.target, tipo = $('#tipo').value;
       b.disabled = true;
       try {
-        const r = await mediaGPS(15, (n, a) => $('#prog') && ($('#prog').textContent = `Lendo… ${n} leitura(s), precisão ± ${br(a, 1)} m`));
+        const r = await mediaGPS(pref.segundos, (n, a) => $('#prog') && ($('#prog').textContent = `Lendo… ${n} leitura(s), precisão ± ${br(a, 1)} m`));
         if (location.hash !== rota) return avisar('Ponto descartado: você saiu da tela durante a leitura.');
         novo(r, tipo);
-      } catch (err) { avisar(err.message); b.disabled = false; $('#prog').textContent = ''; }
+      } catch (err) { avisar(err.message); b.disabled = false; if ($('#prog')) $('#prog').textContent = ''; }
     };
     $('#manual').onclick = async () => {
       const r = await perguntar('Coordenada em graus decimais', [{ n: 'lat', r: 'Latitude (sul é negativo)', v: '-' }, { n: 'lon', r: 'Longitude (oeste é negativo)', v: '-' }]);
@@ -373,19 +569,47 @@
       if (!r.lat.trim() || !r.lon.trim() || !(Math.abs(lat) <= 84 && Math.abs(lon) <= 180) || !lat || !lon) return avisar('Coordenada inválida.');
       novo({ lat, lon, prec: 0 }, $('#tipo').value);
     };
+    const trocar = (i, j) => { [pts[i], pts[j]] = [pts[j], pts[i]]; salvar(); rotear(); };
+    const editar = async (p, i) => {
+      const r = await perguntar('Ponto ' + p.nome, [{ n: 'nome', r: 'Nome', v: p.nome }, { n: 'conf', r: 'Confrontante no lado que sai deste ponto', v: p.confrontante }], true);
+      if (!r) return;
+      if (r.apagar) return excluir(p, i);
+      p.nome = r.nome.trim() || p.nome; p.confrontante = r.conf.trim(); salvar(); rotear();
+    };
+    const excluir = async (p, i) => {
+      if (pref.confirmar && !await confirmar(`Excluir o ponto ${p.nome}?`, 'Excluir')) return;
+      if (pts[i] !== p) return;
+      pts.splice(i, 1); salvar(); rotear();
+    };
     view.querySelectorAll('.ponto').forEach(el => {
       const i = +el.dataset.i, p = pts[i];
-      el.querySelector('.sobe').onclick = () => { [pts[i - 1], pts[i]] = [pts[i], pts[i - 1]]; salvar(); rotear(); };
-      el.querySelector('.abre').onclick = async () => {
-        const r = await perguntar('Ponto ' + p.nome, [{ n: 'nome', r: 'Nome', v: p.nome }, { n: 'conf', r: 'Confrontante no lado que sai deste ponto', v: p.confrontante }], true);
-        if (!r) return;
-        if (r.apagar) pts.splice(i, 1); else { p.nome = r.nome.trim() || p.nome; p.confrontante = r.conf.trim(); }
-        salvar(); rotear();
+      el.querySelector('.abre').onclick = () => editar(p, i);
+      el.querySelector('.menu-itens').onclick = e => {
+        const a = e.target.closest('button')?.dataset.a;
+        if (a === 'editar') editar(p, i);
+        if (a === 'sobe') trocar(i, i - 1);
+        if (a === 'desce') trocar(i, i + 1);
+        if (a === 'excluir') excluir(p, i);
       };
     });
-    const nomeArq = 'pontos-' + slug(MODOS[visita.modo].titulo(visita.dados));
-    $('#csv').onclick = () => pts.length ? baixar(new Blob([GEO.csv(pts)], { type: 'text/csv' }), nomeArq + '.csv') : avisar('Sem pontos.');
-    $('#gpx').onclick = () => pts.length ? baixar(new Blob([GEO.gpx(pts)], { type: 'application/gpx+xml' }), nomeArq + '.gpx') : avisar('Sem pontos.');
+    if (pts.length) $('#limpar').onclick = async () => {
+      if (await confirmar(`Excluir os ${pts.length} pontos deste levantamento?`, 'Excluir todos')) { pts.length = 0; salvar(); rotear(); }
+    };
+    const nomeArq = 'pontos-' + nomeBase();
+    $('#exportar').onclick = async e => {
+      const x = e.target.closest('button')?.dataset.x;
+      if (!x) return;
+      if (!pts.length) return avisar('Sem pontos.');
+      try {
+        if (x === 'csv') entregar(new Blob([GEO.csv(pts)], { type: 'text/csv' }), nomeArq + '.csv');
+        if (x === 'gpx') entregar(new Blob([GEO.gpx(pts)], { type: 'application/gpx+xml' }), nomeArq + '.gpx');
+        if (x === 'kml') entregar(new Blob([EXPORTA.kml(pts, MODOS[visita.modo].titulo(visita.dados))], { type: 'application/vnd.google-earth.kml+xml' }), nomeArq + '.kml');
+        if (x === 'shp') {
+          if (g.vertices.length < 3 || g.cruzado) avisar('Shapefile gerado só com os pontos: o perímetro precisa de 3 vértices sem cruzamento.');
+          entregar(await ZIP.criar(EXPORTA.shapefile(pts, pref.shp)), `shapefile-${nomeBase()}.zip`);
+        }
+      } catch (err) { avisar('Falha ao exportar: ' + err.message); }
+    };
   }
 
   /* ---------- equipamentos e anotações ---------- */
@@ -404,10 +628,27 @@
     };
   }
 
-  function telaNotas() {
+  async function encerrarGravacao() {
+    const g = gravacao;
+    if (!g) return;
+    gravacao = null;
+    clearInterval(g.relogio);
+    try {
+      const { blob, ext, segundos } = await g.gravador.parar();
+      const n = (await DB.arquivos(g.visitaId, 'audio')).length + 1;
+      await DB.put('arquivos', { id: uid(), visitaId: g.visitaId, classe: 'audio', nome: `audio-${String(n).padStart(3, '0')}.${ext}`, blob, segundos, hash: await sha256(blob), quando: g.gravador.ini });
+    } catch (e) { avisar('Não foi possível guardar o áudio: ' + e.message); }
+  }
+  const duracao = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+  async function telaNotas() {
+    const audios = await DB.arquivos(visita.id, 'audio');
     topo('Anotações', '#/v/' + visita.id);
     const l = visita.anotacoes;
     view.innerHTML = `<form id="add">${campoTexto('t', 'Nova anotação', '', 'Observações e lembretes diversos')}<button class="b forte largo">Guardar anotação</button></form>
+      <button class="b largo" id="rec">⏺ Gravar áudio (funciona sem internet)</button>
+      ${audios.map(a => `<div class="item audio" data-id="${a.id}"><small>${dataHora(a.quando)} · ${duracao(a.segundos || 0)}</small><audio controls preload="metadata" src="${urlDe(a.blob)}"></audio>
+        <div class="linha"><span class="esp"></span><button class="b" data-a="enviar">Enviar</button><button class="b perigo" data-a="apagar">Apagar</button></div></div>`).reverse().join('')}
       ${l.map((a, i) => `<div class="item nota-item"><small>${dataHora(a.quando)}</small><p>${esc(a.texto)}</p>
         <div class="linha"><span class="esp"></span><button class="b" data-ed="${i}">Editar</button><button class="b perigo" data-del="${i}">Apagar</button></div></div>`).reverse().join('')}`;
     const ta = view.querySelector('textarea');
@@ -416,15 +657,35 @@
     $('#add').onsubmit = e => {
       e.preventDefault();
       if (!ta.value.trim()) return;
+      VOZ.parar();
       l.push({ id: uid(), texto: ta.value.trim(), quando: Date.now() });
       visita.rascunho = ''; salvar(); rotear();
     };
+    const rec = $('#rec');
+    rec.onclick = async () => {
+      if (gravacao) { rec.disabled = true; await encerrarGravacao(); return rotear(); }
+      VOZ.parar();
+      rec.disabled = true;
+      try {
+        const rota = location.hash, gravador = await VOZ.gravar();
+        if (location.hash !== rota) return gravador.parar();
+        const mostrar = () => rec.textContent = `⏹ Parar e guardar (${duracao(Math.round((Date.now() - gravador.ini) / 1000))})`;
+        gravacao = { gravador, visitaId: visita.id, relogio: setInterval(mostrar, 1000) };
+        rec.classList.add('gravando'); mostrar();
+      } catch (e) { avisar(e.message); }
+      rec.disabled = false;
+    };
+    view.querySelectorAll('.audio').forEach(el => el.onclick = async e => {
+      const acao = e.target.closest('button')?.dataset.a, a = audios.find(x => x.id === el.dataset.id);
+      if (acao === 'enviar') entregar(a.blob, a.nome);
+      if (acao === 'apagar' && await confirmar('Apagar este áudio?')) { await DB.del('arquivos', a.id); rotear(); }
+    });
     view.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
       if (await confirmar('Apagar esta anotação?')) { l.splice(b.dataset.del, 1); salvar(); rotear(); }
     });
     view.querySelectorAll('[data-ed]').forEach(b => b.onclick = async () => {
       const a = l[b.dataset.ed];
-      const r = await perguntar('Editar anotação', [{ n: 't', r: 'Texto', v: a.texto }]);
+      const r = await perguntar('Editar anotação', [{ n: 't', r: 'Texto', v: a.texto, linhas: 6 }]);
       if (r && r.t.trim()) { a.texto = r.t.trim(); salvar(); rotear(); }
     });
   }
@@ -432,73 +693,100 @@
   /* ---------- relatório ---------- */
   function telaRelatorio() {
     const per = visita.modo === 'per';
-    topo('Relatório PDF', '#/v/' + visita.id);
+    topo('Relatório', '#/v/' + visita.id);
     const opc = (n, t, m) => `<label class="opc"><input type="checkbox" name="${n}" ${m ? 'checked' : ''}>${t}</label>`;
     view.innerHTML = `<form id="f"><fieldset><legend>Incluir no relatório</legend>
-      ${opc('fotos', 'Fotos', true)}${opc('coordenadas', 'Coordenadas nas fotos', true)}${opc('planta', 'Planta baixa', true)}${opc('perimetro', 'Levantamento por GPS', true)}
+      ${per ? opc('quesitos', 'Quesitos', true) : ''}${opc('fotos', 'Fotos', true)}${opc('coordenadas', 'Coordenadas nas fotos', true)}${opc('planta', 'Planta baixa', true)}${opc('croqui', 'Croquis à mão', true)}${opc('perimetro', 'Levantamento por GPS', true)}
       ${opc('anotacoes', 'Anotações de campo', !per)}${opc('equipamentos', 'Lista de equipamentos', false)}${opc('grande', 'Fotos grandes (uma por linha)', false)}
       </fieldset></form>
       ${per ? '<p class="nota">Anotações ficam de fora por padrão: costumam ser de uso interno do perito.</p>' : ''}
-      <button class="b forte largo" id="gerar">Gerar PDF</button><div id="saida"></div>`;
-    $('#gerar').onclick = async e => {
-      const b = e.target, form = $('#f').elements;
+      <div class="linha"><button class="b forte cresce" id="gerar">Gerar PDF</button><button class="b cresce" id="word">Gerar Word</button></div>
+      <p class="nota">O Word sai editável. Para ficar com a mesma letra, o computador precisa ter a fonte Ubuntu.</p><div id="saida"></div>`;
+    const gerar = async (b, formato) => {
+      const form = $('#f').elements, texto = b.textContent, rota = location.hash;
       b.disabled = true; b.textContent = 'Gerando…';
       try {
-        const op = Object.fromEntries(['fotos', 'coordenadas', 'planta', 'perimetro', 'anotacoes', 'equipamentos', 'grande'].map(k => [k, form[k].checked]));
+        const op = Object.fromEntries(['quesitos', 'fotos', 'coordenadas', 'planta', 'croqui', 'perimetro', 'anotacoes', 'equipamentos', 'grande'].map(k => [k, !!form[k]?.checked]));
         await fila;
-        const pdf = await RELATORIO.gerar(visita, await DB.fotos(visita.id), await perfil(), op);
-        const nome = `relatorio-${slug(MODOS[visita.modo].titulo(visita.dados))}.pdf`;
-        const arq = new File([pdf], nome, { type: 'application/pdf' });
-        const pode = navigator.canShare && navigator.canShare({ files: [arq] });
-        $('#saida').innerHTML = `<div class="resumo">PDF pronto (${br(pdf.size / 1048576, 1)} MB).</div>
-          <div class="linha"><button class="b forte cresce" id="bx">Salvar no celular</button>${pode ? '<button class="b cresce" id="sh">Compartilhar</button>' : ''}</div>`;
-        $('#bx').onclick = () => baixar(pdf, nome);
-        if (pode) $('#sh').onclick = () => navigator.share({ files: [arq], title: nome }).catch(() => { });
-        window.ultimoPDF = pdf;
-      } catch (err) { console.error(err); avisar('Erro ao gerar o PDF: ' + err.message); }
-      b.disabled = false; b.textContent = 'Gerar PDF';
+        const motor = formato === 'pdf' ? RELATORIO : WORD;
+        const doc = await motor.gerar(visita, await DB.fotos(visita.id), await perfil(), op);
+        if (location.hash !== rota) return;
+        const nome = `relatorio-${nomeBase()}.${formato}`;
+        if (formato === 'pdf') window.ultimoPDF = doc;
+        $('#saida').innerHTML = `<button class="b largo" id="denovo">${esc(nome)}: salvar ou enviar</button>`;
+        $('#denovo').onclick = () => entregar(doc, nome);
+        entregar(doc, nome);
+      } catch (err) { console.error(err); avisar('Erro ao gerar o relatório: ' + err.message); }
+      b.disabled = false; b.textContent = texto;
     };
+    $('#gerar').onclick = e => gerar(e.target, 'pdf');
+    $('#word').onclick = e => gerar(e.target, 'docx');
   }
 
-  /* ---------- perfil e backup ---------- */
+  /* ---------- perfil, preferências e backup ---------- */
   async function telaPerfil() {
     const p = await perfil();
-    topo('Perfil profissional', '#/');
-    view.innerHTML = `<form id="f">${[['nome', 'Nome'], ['registro', 'Título e registro'], ['cidade', 'Cidade'], ['telefone', 'Telefone'], ['email', 'E-mail (aparece no rodapé do PDF)']]
-      .map(([n, r]) => `<label>${r}<input name="${n}" value="${esc(p[n])}"></label>`).join('')}</form><p class="nota">Salvo automaticamente.</p>`;
+    topo('Perfil e preferências', '#/');
+    view.innerHTML = `<form id="f">${[['nome', 'Nome'], ['registro', 'Título e registro'], ['cidade', 'Cidade'], ['telefone', 'Telefone'], ['email', 'E-mail (aparece no rodapé do relatório)']]
+      .map(([n, r]) => `<label>${r}<input name="${n}" value="${esc(p[n])}"></label>`).join('')}</form><p class="nota">Salvo automaticamente.</p>
+      <h4>Levantamento por GPS</h4>${formPref()}
+      <h4>Google Drive</h4>
+      <label>ID de cliente OAuth (opcional)<input id="cid" value="${esc(pref.driveClientId)}" placeholder="...apps.googleusercontent.com" autocomplete="off"></label>
+      <p class="nota">Com o ID, o botão "Enviar para o Google Drive" sobe qualquer arquivo direto. Sem ele, o envio usa o compartilhamento do Android (só PDF, CSV, imagem e áudio). O passo a passo para criar o ID está no arquivo LEIA-ME do projeto.</p>`;
     $('#f').oninput = e => { p[e.target.name] = e.target.value; DB.put('config', p); };
     $('#f').onsubmit = e => e.preventDefault();
+    ligarPref();
+    $('#cid').oninput = e => { pref.driveClientId = e.target.value.trim(); salvarPref(); };
   }
 
   async function exportar(fotos) {
     try {
       avisar('Montando o backup…');
       const meta = fotos.map(({ arquivo, mini, ...m }) => ({ ...m, tipo: arquivo.type }));
-      const arqs = [['dados.json', JSON.stringify({ app: 'jcanto-campo', versao: 1, visita, fotos: meta }, null, 2)]];
+      const extras = await DB.arquivos(visita.id);
+      const caminho = a => `${a.classe === 'audio' ? 'audios' : 'anexos'}/${a.id}-${a.nome.replace(/[\\/:*?"<>|]/g, '_')}`;
+      const arquivos = extras.map(({ blob, ...m }) => ({ ...m, tipo: blob.type, caminho: caminho({ ...m }) }));
+      const arqs = [['dados.json', JSON.stringify({ app: 'jcanto-campo', versao: 2, visita, fotos: meta, arquivos }, null, 2)]];
       fotos.forEach(f => arqs.push(['fotos/' + f.nome, f.arquivo]));
-      if (fotos.length) arqs.push(['hashes-sha256.txt', fotos.map(f => `${f.hash}  fotos/${f.nome}`).join('\n') + '\n']);
+      extras.forEach(a => arqs.push([caminho(a), a.blob]));
+      const hashes = [...fotos.map(f => `${f.hash}  fotos/${f.nome}`), ...extras.map(a => `${a.hash}  ${caminho(a)}`)];
+      if (hashes.length) arqs.push(['hashes-sha256.txt', hashes.join('\n') + '\n']);
       if (visita.planta.paredes.length) arqs.push(['planta.dxf', PLANTA.dxf(visita.planta)]);
-      if (visita.pontos.length) arqs.push(['pontos.csv', GEO.csv(visita.pontos)], ['pontos.gpx', GEO.gpx(visita.pontos)]);
-      baixar(await ZIP.criar(arqs), `backup-${slug(MODOS[visita.modo].titulo(visita.dados))}.zip`);
+      await DESENHOS.fontes();
+      for (const c of visita.croquis) if (c.itens.length) arqs.push([`croquis/${slug(c.nome)}-${c.id}.png`, await DESENHOS.blobDe(CROQUI.render(c, 2000))]);
+      if (visita.pontos.length) {
+        arqs.push(['pontos.csv', GEO.csv(visita.pontos)], ['pontos.gpx', GEO.gpx(visita.pontos)], ['pontos.kml', EXPORTA.kml(visita.pontos, MODOS[visita.modo].titulo(visita.dados))]);
+        EXPORTA.shapefile(visita.pontos, pref.shp).forEach(([n, d]) => arqs.push(['shapefile/' + n, d]));
+      }
+      entregar(await ZIP.criar(arqs), `backup-${nomeBase()}.zip`);
     } catch (e) { avisar('Falha no backup: ' + e.message); }
   }
   async function importar(zip) {
     try {
       const arqs = await ZIP.ler(zip);
       const j = JSON.parse(new TextDecoder().decode(arqs.get('dados.json') || new Uint8Array()));
-      if (j.app !== 'jcanto-campo' || !MODOS[j.visita?.modo] || !/^[a-z0-9]+$/.test(j.visita.id)) throw new Error('não é um backup deste app');
+      const idOk = x => /^[a-z0-9]+$/.test(x);
+      if (j.app !== 'jcanto-campo' || !MODOS[j.visita?.modo] || !idOk(j.visita.id)) throw new Error('não é um backup deste app');
       const existe = await DB.get('visitas', j.visita.id);
       if (existe && !await confirmar('Esta visita já existe no aparelho. Substituir pelos dados do backup?', 'Substituir')) return;
-      const novas = [];
+      const novas = [], extras = [];
       for (const m of j.fotos) {
         const u = arqs.get('fotos/' + m.nome);
-        if (!u || !/^[a-z0-9]+$/.test(m.id)) throw new Error('foto ausente no backup: ' + m.nome);
+        if (!u || !idOk(m.id)) throw new Error('foto ausente no backup: ' + m.nome);
         const { tipo, ...resto } = m;
         const arquivo = new Blob([u], { type: tipo });
         novas.push({ ...resto, visitaId: j.visita.id, arquivo, mini: await miniatura(arquivo) });
       }
+      for (const m of j.arquivos || []) {
+        const u = arqs.get(m.caminho);
+        if (!u || !idOk(m.id)) throw new Error('arquivo ausente no backup: ' + m.nome);
+        const { tipo, caminho, ...resto } = m;
+        extras.push({ ...resto, visitaId: j.visita.id, blob: new Blob([u], { type: tipo }) });
+      }
       for (const f of await DB.fotos(j.visita.id)) await DB.del('fotos', f.id);
+      for (const a of await DB.arquivos(j.visita.id)) await DB.del('arquivos', a.id);
       for (const f of novas) await DB.put('fotos', f);
+      for (const a of extras) await DB.put('arquivos', a);
       await DB.put('visitas', j.visita);
       avisar('Backup restaurado.');
       location.hash = '#/v/' + j.visita.id;
@@ -511,26 +799,36 @@
     const minha = ++vez;
     const [, a, id, tela, extra] = location.hash.split('/');
     editorPlanta?.destruir(); editorPlanta = null;
-    reco?.stop();
+    editorCroqui?.destruir(); editorCroqui = null;
+    VOZ.parar();
     urls.forEach(URL.revokeObjectURL); urls = [];
-    fecharDialogo?.();
+    fecharDialogo?.(); ENTREGA.fechar();
+    await encerrarGravacao();
     await fila;
     if (a === 'v') {
       if (!visita || visita.id !== id) visita = await DB.get('visitas', id);
       if (minha !== vez) return;
       if (!visita) return location.replace('#/');
+      visita.croquis ||= []; // visitas criadas na versão 1
     } else visita = null;
-    document.body.classList.toggle('tela-planta', tela === 'planta');
+    document.body.classList.toggle('tela-planta', tela === 'planta' || tela === 'croqui');
     if (a === 'm' && MODOS[id]) await telaLista(id);
     else if (a === 'perfil') await telaPerfil();
     else if (a === 'v') {
-      const t = { dados: telaDados, fotos: telaFotos, foto: () => telaFoto(extra), planta: telaPlanta, gps: telaGPS, equipamentos: telaEquipamentos, notas: telaNotas, relatorio: telaRelatorio }[tela] || telaVisita;
+      const t = {
+        dados: telaDados, importar: telaImportar, fotos: telaFotos, foto: () => telaFoto(extra), planta: telaPlanta, croquis: telaCroquis, croqui: () => telaCroqui(extra),
+        gps: telaGPS, equipamentos: telaEquipamentos, notas: telaNotas, relatorio: telaRelatorio,
+      }[tela] || telaVisita;
       await t();
     } else await telaInicio();
     window.scrollTo(0, 0);
   }
-  addEventListener('hashchange', rotear);
-  rotear().catch(e => { view.textContent = 'Erro ao abrir o app: ' + e.message; });
+
+  (async () => {
+    pref = { ...PREF_PADRAO, ...(await DB.get('config', 'prefs')) };
+    addEventListener('hashchange', rotear);
+    await rotear();
+  })().catch(e => { view.textContent = 'Erro ao abrir o app: ' + e.message; });
 
   navigator.storage?.persist?.();
   if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(e => console.warn(e));
