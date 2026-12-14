@@ -74,7 +74,10 @@ const WORD = (() => {
       c.push(titulo('Equipamentos a providenciar'), grade([['Item', 0.78], ['Situação', 0.22]], visita.equipamentos.map(e => [e.nome, e.ok ? 'Providenciado' : 'Pendente'])));
 
     if (op.planta && visita.planta.paredes.length)
+    {
       c.push(titulo('Planta baixa (croqui de levantamento)'), await figura(DESENHOS.planta(visita.planta, 640), 515, 480), texto(RELATORIO.NOTA_PLANTA, { sz: 7.5, cor: CINZA }));
+      for (const q of PLANTA.quadros(visita.planta)) c.push(titulo(q.titulo), grade(q.colunas, q.linhas));
+    }
 
     const croquis = (visita.croquis || []).filter(k => k.itens.length);
     if (op.croqui && croquis.length) {

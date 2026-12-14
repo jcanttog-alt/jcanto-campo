@@ -132,8 +132,10 @@ const VOZ = (() => {
         if (!ativo || reco !== r) return;
         escrever(parcial); parcial = ''; reco = null;
         if (!longo && ++silencios > 4) return fim();
-        espera = setTimeout(ouvir, falhas ? 3000 : 150);
+        // religa na hora, para perder o mínimo de fala; se caiu logo depois de abrir, espera um pouco
+        espera = setTimeout(ouvir, falhas ? 3000 : Date.now() - inicio < 1000 ? 400 : 0);
       };
+      const inicio = Date.now();
       try {
         r.start();
         if (!falhas) eco.textContent = ouvindo;

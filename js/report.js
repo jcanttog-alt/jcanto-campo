@@ -154,14 +154,20 @@ const RELATORIO = (() => {
       prims.forEach(p => {
         if (p.k === 'parede') seg(p.a, p.b, AZUL, esp);
         else if (p.k === 'vao') seg(p.a, p.b, '#FFFFFF', esp + 0.6);
-        else if (p.k === 'porta') { seg(p.a, p.b, '#4C6971', 1); p.arco.slice(1).forEach((q, i) => seg(p.arco[i], q, '#4C6971', 0.5)); }
+        else if (p.k === 'traco') p.pts.slice(1).forEach((q, i) => seg(p.pts[i], q, p.cor, p.lw * 0.5));
         else if (p.k === 'janela') for (const i of [-1, 0, 1]) { const o = esp / 2 / k * i; seg({ x: p.a.x + p.n.x * o, y: p.a.y + p.n.y * o }, { x: p.b.x + p.n.x * o, y: p.b.y + p.n.y * o }, '#4C6971', 0.6); }
       });
       const rotulo = (t, x, yy, o) => { const w = doc.largura(t, o.f, o.size) + 4; doc.rect(x - w / 2, yy - o.size + 1, w, o.size + 1, { fill: '#FFFFFF' }); doc.text(t, x, yy, { ...o, align: 'center' }); };
-      pl.paredes.forEach(w => {
+      if (pl.ver.cotas !== false) pl.paredes.forEach(w => {
         if (PLANTA.dist(w.a, w.b) * k < 26) return;
-        const m = T({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 });
+        const m = T(PLANTA.posCota(pl, w));
         rotulo(br(PLANTA.dist(w.a, w.b)), m.x, m.y + 2.5, { f: 'm', size: 7 });
+      });
+      prims.filter(p => p.k === 'rotulo').forEach(p => { const q = T(p.p); rotulo(p.texto, q.x, q.y + 2, { f: 'm', size: 6, color: p.cor }); });
+      prims.filter(p => p.k === 'marca').forEach(p => {
+        const q = T(p.p);
+        doc.rect(q.x - 5, q.y - 5, 10, 10, { fill: AZUL });
+        doc.text(p.texto, q.x, q.y + 2.5, { f: 'b', size: 7, color: '#FFFFFF', align: 'center' });
       });
       prims.filter(p => p.k === 'nome').forEach(p => {
         const q = T(p.p);
@@ -176,6 +182,7 @@ const RELATORIO = (() => {
       y += 14;
       paragrafo(NOTA_PLANTA, { size: 7.5, color: CINZA });
       y += 8;
+      for (const q of PLANTA.quadros(pl)) { secao(q.titulo); tabela(q.colunas, q.linhas); }
     }
 
     const croquis = (visita.croquis || []).filter(c => c.itens.length);

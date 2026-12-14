@@ -1,7 +1,7 @@
 // Guarda o app inteiro no aparelho para funcionar sem sinal.
-const VERSAO = 'jcanto-campo-v3';
+const VERSAO = 'jcanto-campo-v4';
 const ARQUIVOS = ['./', 'index.html', 'style.css', 'manifest.webmanifest',
-  'js/core.js', 'js/planta.js', 'js/croqui.js', 'js/desenhos.js', 'js/geoexport.js', 'js/voz.js', 'js/entrega.js', 'js/importar.js',
+  'js/core.js', 'js/mobilia.js', 'js/planta.js', 'js/croqui.js', 'js/desenhos.js', 'js/geoexport.js', 'js/voz.js', 'js/entrega.js', 'js/importar.js',
   'js/ar.js', 'js/pdf.js', 'js/report.js', 'js/docx.js', 'js/app.js',
   'lib/pdf.min.mjs', 'lib/pdf.worker.min.mjs',
   'fonts/Ubuntu-Regular.ttf', 'fonts/Ubuntu-Medium.ttf', 'fonts/Ubuntu-Bold.ttf',

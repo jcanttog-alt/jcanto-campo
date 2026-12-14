@@ -129,3 +129,15 @@ dialog textarea { min-height: 96px; }
 #entrega h3 { overflow-wrap: anywhere; }
 header .menu > summary { display: flex; align-items: center; justify-content: center; font-size: 24px; color: var(--areia); }
 header .menu-itens .perigo { color: #A32020; }
+
+/* planta: ferramentas em grade e fichas presas ao rodapé */
+#ferr:has([data-m]) { display: grid; grid-template-columns: repeat(5, 1fr); }
+#ferr [data-m] { padding: 4px 2px; font-size: 13px; }
+dialog.folha { margin: auto auto 0; width: 100%; max-width: 520px; max-height: 68dvh; overflow-y: auto; }
+dialog.folha h4 { margin: 12px 0 6px; font-size: 14px; font-weight: 500; color: var(--cinza); }
+.escolhas { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.escolhas .b { font-size: 14px; padding: 6px 8px; }
+.acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.acoes .b { flex: 1 1 45%; font-size: 14px; }
+dialog.folha .fim { position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 10px 16px; background: #fff; border-top: 1px solid var(--linha); }
+.aviso-ficha { margin: 10px 0; padding: 10px; background: var(--areia); border-left: 4px solid var(--laranja); font-size: 13px; white-space: pre-line; }

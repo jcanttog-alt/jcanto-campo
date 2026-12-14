@@ -75,14 +75,20 @@ const DESENHOS = (() => {
     prims.forEach(p => {
       if (p.k === 'parede') seg(p.a, p.b, AZUL, esp);
       else if (p.k === 'vao') seg(p.a, p.b, '#fff', esp + 1);
-      else if (p.k === 'porta') { seg(p.a, p.b, PETROLEO, 1.6); p.arco.slice(1).forEach((q, i) => seg(p.arco[i], q, PETROLEO, 0.8)); }
+      else if (p.k === 'traco') p.pts.slice(1).forEach((q, i) => seg(p.pts[i], q, p.cor, p.lw * 0.8));
       else if (p.k === 'janela') for (const i of [-1, 0, 1]) { const o = esp / 2 / k * i; seg({ x: p.a.x + p.n.x * o, y: p.a.y + p.n.y * o }, { x: p.b.x + p.n.x * o, y: p.b.y + p.n.y * o }, PETROLEO, 1); }
     });
-    pl.paredes.forEach(w => {
+    if (pl.ver.cotas !== false) pl.paredes.forEach(w => {
       const L = PLANTA.dist(w.a, w.b);
       if (L * k < 34) return;
-      const m = T({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 });
+      const m = T(PLANTA.posCota(pl, w));
       rotulo(x, br(L), m.x, m.y, '#14202E', '500 12px Ubuntu');
+    });
+    prims.filter(p => p.k === 'rotulo').forEach(p => { const q = T(p.p); rotulo(x, p.texto, q.x, q.y, p.cor, '500 11px Ubuntu'); });
+    prims.filter(p => p.k === 'marca').forEach(p => {
+      const q = T(p.p);
+      x.fillStyle = AZUL; x.fillRect(q.x - 8, q.y - 8, 16, 16);
+      x.fillStyle = '#fff'; x.font = '700 12px Ubuntu'; x.fillText(p.texto, q.x, q.y + 1);
     });
     prims.filter(p => p.k === 'nome').forEach(p => {
       const q = T(p.p);

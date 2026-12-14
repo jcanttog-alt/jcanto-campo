@@ -2,8 +2,13 @@
 /* Planta baixa: geometria, desenho em canvas, editor por toque e exportação DXF. Unidade: metro. */
 
 const PLANTA = (() => {
-  const EPS = 0.005;
-  const vazia = () => ({ paredes: [], aberturas: [], ambientes: [] });
+  const EPS = 0.005, ESP = 0.15; // ESP = espessura de parede usada para encostar as peças
+  const LISTAS = ['paredes', 'aberturas', 'ambientes', 'moveis', 'linhas', 'notas'];
+  /* Plantas de versões anteriores não têm todas as listas. */
+  const completar = pl => { LISTAS.forEach(k => pl[k] ||= []); pl.ver ||= {}; return pl; };
+  const vazia = () => completar({});
+  /* Tudo que tem posição e acompanha a planta quando uma cota é alterada. */
+  const soltos = pl => pl.aberturas.concat(pl.ambientes, pl.moveis, pl.notas, pl.linhas.flatMap(l => [l.a, l.b]));
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const mesmo = (a, b) => dist(a, b) < EPS;
   const P = p => ({ x: Math.round(p.x * 1000) / 1000, y: Math.round(p.y * 1000) / 1000 });
@@ -76,7 +81,16 @@ const PLANTA = (() => {
   };
 
   function limites(pl) {
-    const pts = pl.paredes.flatMap(w => [w.a, w.b]).concat(pl.ambientes, pl.aberturas);
+    completar(pl);
+    const pts = pl.paredes.flatMap(w => [w.a, w.b]).concat(pl.ambientes, pl.aberturas, pl.notas, pl.linhas.flatMap(l => [l.a, l.b]),
+      pl.moveis.flatMap(m => MOBILIA.tracos(m).flat()),
+      // a folha aberta pode sair para fora das paredes: entra no enquadramento da tela e do relatório
+      pl.aberturas.filter(o => o.t === 'porta' && !desliza(o)).flatMap(o => {
+        const g = vao(pl, o);
+        if (!g) return [];
+        const { H, t, n } = folha(o, g);
+        return [0, 1, 2, 3, 4, 5, 6].map(k => soma(H, [t, Math.cos(k * Math.PI / 12) * o.w], [n, Math.sin(k * Math.PI / 12) * o.w]));
+      }));
     if (!pts.length) return null;
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
     return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
@@ -86,8 +100,10 @@ const PLANTA = (() => {
   function esticar(pl, i, novo) {
     const { a, b } = pl.paredes[i], L = dist(a, b);
     const ux = (b.x - a.x) / L, uy = (b.y - a.y) / L, d = novo - L, ax = a.x, ay = a.y;
-    const pontos = pl.paredes.flatMap(w => [w.a, w.b]).concat(pl.aberturas, pl.ambientes);
-    const mover = [...new Set(pontos)].filter(p => (p.x - ax) * ux + (p.y - ay) * uy >= L - 0.002);
+    const pontos = pl.paredes.flatMap(w => [w.a, w.b]).concat(soltos(completar(pl)));
+    const alem = p => (p.x - ax) * ux + (p.y - ay) * uy;
+    const encostadas = new Set(pl.moveis.filter(m => Math.max(...MOBILIA.tracos(m).flat().map(alem)) >= L - ESP / 2 - 0.05));
+    const mover = [...new Set(pontos)].filter(p => alem(p) >= L - 0.002 || encostadas.has(p));
     mover.forEach(p => { p.x += ux * d; p.y += uy * d; Object.assign(p, P(p)); });
   }
 
@@ -104,21 +120,98 @@ const PLANTA = (() => {
     return { a: { x: m.q.x - ux * h, y: m.q.y - uy * h }, b: { x: m.q.x + ux * h, y: m.q.y + uy * h }, ux, uy };
   }
 
-  /* Lista de primitivas em metros; o canvas, o PDF e o DXF usam a mesma. */
+  const MODELOS = {
+    porta: ['De abrir', 'De correr', 'Pivotante', 'Sanfonada', 'Porta-balcão', 'Portão'],
+    janela: ['De correr', 'De abrir', 'Basculante', 'Maxim-ar', 'Guilhotina', 'Fixa', 'Veneziana'],
+  };
+  const MATERIAIS = {
+    porta: ['Madeira maciça', 'Madeira semioca', 'MDF', 'Alumínio', 'Ferro / metalon', 'Vidro temperado', 'Alumínio e vidro', 'PVC', 'Outro'],
+    janela: ['Alumínio e vidro', 'Madeira', 'Madeira e vidro', 'Vidro temperado', 'Ferro e vidro', 'PVC', 'Outro'],
+  };
+  const NOMES_ABERTURA = { porta: 'Porta', janela: 'Janela', vao: 'Vão livre' };
+  const desliza = o => o.modelo === 'De correr' || o.modelo === 'Porta-balcão';
+
+  /* Esquadrias iguais dividem o mesmo código (P1, J1...), como num quadro de esquadrias. */
+  function esquadrias(pl) {
+    const grupos = [], cod = [], n = { porta: 0, janela: 0, vao: 0 };
+    pl.aberturas.forEach((o, i) => {
+      const chave = JSON.stringify([o.t, o.w, o.h, o.peitoril, o.modelo, o.material, o.estado, o.obs]);
+      let g = grupos.find(g => g.chave === chave);
+      if (!g) grupos.push(g = { chave, o, codigo: { porta: 'P', janela: 'J', vao: 'V' }[o.t] + ++n[o.t], qtd: 0 });
+      g.qtd++; cod[i] = g.codigo;
+    });
+    return { grupos, cod };
+  }
+
+  /* Folha, dobradiça e sentido de uma porta. lado e dob são relativos à parede, então giram junto com ela. */
+  function folha(o, g) {
+    const lado = o.lado || 1, H = o.dob ? g.b : g.a, s = o.dob ? -1 : 1;
+    return { H, t: { x: g.ux * s, y: g.uy * s }, n: { x: -g.uy * lado, y: g.ux * lado } };
+  }
+  const soma = (p, ...v) => v.reduce((r, [d, k]) => ({ x: r.x + d.x * k, y: r.y + d.y * k }), { x: p.x, y: p.y });
+
+  /* Corta uma linha em traços, para sair tracejada igual na tela, no PDF, no Word e no DXF. */
+  function tracejar(a, b, traco = 0.16, vazio = 0.1) {
+    const L = dist(a, b), out = [];
+    if (!L) return out;
+    const em = d => ({ x: a.x + (b.x - a.x) * d / L, y: a.y + (b.y - a.y) * d / L });
+    for (let d = 0; d < L; d += traco + vazio) out.push([em(d), em(Math.min(d + traco, L))]);
+    return out;
+  }
+
+  /* A medida da parede sai do meio quando há porta ou janela ali, para as duas poderem ser tocadas. */
+  function posCota(pl, w) {
+    const em = t => ({ x: w.a.x + (w.b.x - w.a.x) * t, y: w.a.y + (w.b.y - w.a.y) * t });
+    const livre = p => !pl.aberturas.some(o => projetar(o, w.a, w.b).d < 0.1 && dist(o, p) < o.w / 2 + 0.3);
+    return [0.5, 0.22, 0.78, 0.1, 0.9].map(em).find(livre) || em(0.5);
+  }
+
+  /* Lista de primitivas em metros; a tela, o PDF, o Word e o DXF usam a mesma. */
   function primitivas(pl) {
-    const out = [], fs = faces(pl);
+    completar(pl);
+    const out = [], fs = faces(pl), ver = pl.ver, { cod } = esquadrias(pl);
+    const traco = (camada, pts, cor, lw, ref) => out.push({ k: 'traco', camada, pts, cor, lw, ref });
+    const rotulo = (camada, p, texto, cor, ref) => out.push({ k: 'rotulo', camada, p, texto, cor, ref });
     pl.paredes.forEach((w, i) => out.push({ k: 'parede', a: w.a, b: w.b, i }));
     pl.aberturas.forEach((o, i) => {
       const g = vao(pl, o);
       if (!g) return;
-      if (o.t === 'porta') {
-        const fim = { x: g.a.x - g.uy * o.w, y: g.a.y + g.ux * o.w };
-        const arco = [];
-        const a0 = Math.atan2(g.uy, g.ux);
-        for (let k = 0; k <= 12; k++) { const t = a0 + k / 12 * Math.PI / 2; arco.push({ x: g.a.x + Math.cos(t) * o.w, y: g.a.y + Math.sin(t) * o.w }); }
-        out.push({ k: 'vao', a: g.a, b: g.b, i }, { k: 'porta', a: g.a, b: fim, arco, i });
-      } else out.push({ k: 'vao', a: g.a, b: g.b, i }, { k: 'janela', a: g.a, b: g.b, n: { x: -g.uy, y: g.ux }, i });
+      const ref = { tipo: 'abertura', i }, u = { x: g.ux, y: g.uy }, nn = { x: -g.uy, y: g.ux };
+      out.push({ k: 'vao', a: g.a, b: g.b, i });
+      if (o.t === 'janela') out.push({ k: 'janela', a: g.a, b: g.b, n: nn, i });
+      else if (o.t === 'vao') [g.a, g.b].forEach(p => traco('PORTAS', [soma(p, [nn, 0.09]), soma(p, [nn, -0.09])], '#4C6971', 1.5, ref));
+      else {
+        const { H, t, n } = folha(o, g), w = o.w;
+        if (desliza(o)) {
+          const meio = soma(g.a, [u, w / 2]);
+          traco('PORTAS', [soma(g.a, [n, 0.02]), soma(meio, [u, 0.05], [n, 0.02])], '#4C6971', 2, ref);
+          traco('PORTAS', [soma(meio, [u, -0.05], [n, 0.07]), soma(g.b, [n, 0.07])], '#4C6971', 2, ref);
+        } else if (o.modelo === 'Sanfonada') {
+          traco('PORTAS', [0, 1, 2, 3, 4].map(k => soma(H, [t, w * k / 8], [n, k % 2 ? 0.18 : 0])), '#4C6971', 2, ref);
+        } else {
+          traco('PORTAS', [H, soma(H, [n, w])], '#4C6971', 2, ref);
+          traco('PORTAS', Array.from({ length: 13 }, (_, k) => { const a = k / 12 * Math.PI / 2; return soma(H, [t, Math.cos(a) * w], [n, Math.sin(a) * w]); }), '#4C6971', 1, ref);
+        }
+      }
+      if (ver.codigos !== false) {
+        const lado = o.t === 'porta' ? -(o.lado || 1) : -1;
+        rotulo('ESQUADRIAS', soma(o, [nn, 0.27 * lado]), cod[i], '#4C6971', ref);
+      }
     });
+    pl.moveis.forEach((m, i) => {
+      const c = MOBILIA.de(m.t), ref = { tipo: 'movel', i };
+      if (ver[c.ponto ? 'pontos' : 'moveis'] === false) return;
+      const cor = c.ponto ? '#4C6971' : '#EE7828';
+      MOBILIA.tracos(m).forEach(l => traco(c.ponto ? 'INSTALACOES' : 'MOVEIS', l, cor, 1.4, ref));
+      if (c.sigla) rotulo('INSTALACOES', m, c.sigla, cor, ref);
+      else if (m.nome) rotulo('MOVEIS', m, m.nome, '#C85F16', ref);
+    });
+    if (ver.linhas !== false) pl.linhas.forEach((l, i) => {
+      const ref = { tipo: 'linha', i };
+      tracejar(l.a, l.b).forEach(p => traco('AUXILIAR', p, '#5B6B7C', 1.2, ref));
+      rotulo('AUXILIAR', { x: l.a.x + (l.b.x - l.a.x) * 0.3, y: l.a.y + (l.b.y - l.a.y) * 0.3 }, br(dist(l.a, l.b)) + (l.nota ? ' · ' + l.nota : ''), '#5B6B7C', ref);
+    });
+    if (ver.notas !== false) pl.notas.forEach((n, i) => out.push({ k: 'marca', p: n, texto: String(i + 1), i }));
     pl.ambientes.forEach((r, i) => {
       const a = areaAmbiente(fs, r);
       out.push({ k: 'nome', p: r, texto: r.nome, sub: a ? br(a) + ' m²' : '', i });
@@ -126,21 +219,49 @@ const PLANTA = (() => {
     return { prims: out, faces: fs, areaTotal: fs.reduce((s, f) => s + f.area, 0) };
   }
 
+  /* Tabelas que acompanham a planta no relatório: [{ titulo, colunas: [[nome, fração]], linhas }] */
+  function quadros(pl) {
+    completar(pl);
+    const fs = faces(pl), out = [], m = v => v || v === 0 ? br(v) : '—', t = v => v || '—';
+    const onde = p => {
+      const f = fs.filter(f => contem(f.pts, p)).sort((a, b) => a.area - b.area)[0];
+      return f && pl.ambientes.find(r => contem(f.pts, r))?.nome || '—';
+    };
+    const agrupar = linhas => {
+      const g = new Map();
+      linhas.forEach(l => { const k = JSON.stringify(l); g.set(k, (g.get(k) || 0) + 1); });
+      return [...g].map(([k, n]) => [...JSON.parse(k), String(n)]);
+    };
+    const novo = (titulo, colunas, linhas) => linhas.length && out.push({ titulo, colunas, linhas });
+    novo('Quadro de esquadrias', [['Cód.', 0.07], ['Item', 0.1], ['Larg. × alt. (m)', 0.15], ['Peitoril', 0.09], ['Tipo', 0.13], ['Material', 0.17], ['Estado', 0.08], ['Anotações', 0.15], ['Qtd.', 0.06]],
+      esquadrias(pl).grupos.map(({ o, codigo, qtd }) => [codigo, NOMES_ABERTURA[o.t], `${m(o.w)} × ${m(o.h)}`, o.t === 'janela' ? m(o.peitoril) : '—', t(o.modelo), t(o.material), t(o.estado), t(o.obs), String(qtd)]));
+    novo('Quadro de ambientes', [['Ambiente', 0.17], ['Área (m²)', 0.1], ['Pé-direito', 0.11], ['Piso', 0.14], ['Paredes', 0.16], ['Teto', 0.14], ['Anotações', 0.18]],
+      pl.ambientes.map(r => [r.nome, m(areaAmbiente(fs, r) || null), m(r.pd), t(r.piso), t(r.parede), t(r.teto), t(r.obs)]));
+    novo('Mobiliário', [['Peça', 0.3], ['Ambiente', 0.22], ['Larg. × prof. (m)', 0.18], ['Anotações', 0.22], ['Qtd.', 0.08]],
+      agrupar(pl.moveis.filter(x => !MOBILIA.de(x.t).ponto).map(x => [x.nome || MOBILIA.de(x.t).nome, onde(x), `${m(x.w)} × ${m(x.d)}`, t(x.obs)])));
+    novo('Pontos de instalação', [['Ponto', 0.28], ['Ambiente', 0.22], ['Altura do piso (m)', 0.18], ['Anotações', 0.24], ['Qtd.', 0.08]],
+      agrupar(pl.moveis.filter(x => MOBILIA.de(x.t).ponto).map(x => [x.nome || MOBILIA.de(x.t).nome, onde(x), m(x.alt), t(x.obs)])));
+    novo('Notas da planta', [['Nº', 0.07], ['Ambiente', 0.2], ['Anotação', 0.73]], pl.notas.map((n, i) => [String(i + 1), onde(n), n.texto]));
+    return out;
+  }
+
   function dxf(pl) {
     const { prims } = primitivas(pl), L = [];
+    const COR = { MOVEIS: 30, INSTALACOES: 4, AUXILIAR: 8, ESQUADRIAS: 4, NOTAS: 5 };
     const g = (c, v) => L.push(c, v);
-    const linha = (cam, a, b) => { g(0, 'LINE'); g(8, cam); g(10, a.x.toFixed(4)); g(20, (-a.y).toFixed(4)); g(11, b.x.toFixed(4)); g(21, (-b.y).toFixed(4)); };
-    const texto = (cam, p, t, h, dy = 0) => { g(0, 'TEXT'); g(8, cam); g(10, p.x.toFixed(4)); g(20, (-p.y + dy).toFixed(4)); g(40, h); g(1, t); };
+    const cam_ = cam => { g(8, cam); if (COR[cam]) g(62, COR[cam]); };
+    const linha = (cam, a, b) => { g(0, 'LINE'); cam_(cam); g(10, a.x.toFixed(4)); g(20, (-a.y).toFixed(4)); g(11, b.x.toFixed(4)); g(21, (-b.y).toFixed(4)); };
+    const texto = (cam, p, t, h, dy = 0) => { g(0, 'TEXT'); cam_(cam); g(10, p.x.toFixed(4)); g(20, (-p.y + dy).toFixed(4)); g(40, h); g(1, String(t).replace(/[\r\n]+/g, ' ')); };
     g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$DWGCODEPAGE'); g(3, 'ANSI_1252'); g(0, 'ENDSEC');
     g(0, 'SECTION'); g(2, 'ENTITIES');
     prims.forEach(p => {
       if (p.k === 'parede') {
         linha('PAREDES', p.a, p.b);
-        texto('COTAS', { x: (p.a.x + p.b.x) / 2, y: (p.a.y + p.b.y) / 2 }, br(dist(p.a, p.b)), 0.12, 0.05);
-      } else if (p.k === 'porta') {
-        linha('PORTAS', p.a, p.b);
-        p.arco.slice(1).forEach((q, i) => linha('PORTAS', p.arco[i], q));
-      } else if (p.k === 'janela') linha('JANELAS', p.a, p.b);
+        texto('COTAS', posCota(pl, p), br(dist(p.a, p.b)), 0.12, 0.05);
+      } else if (p.k === 'traco') p.pts.slice(1).forEach((q, i) => linha(p.camada, p.pts[i], q));
+      else if (p.k === 'rotulo') texto(p.camada, p.p, p.texto, 0.11);
+      else if (p.k === 'marca') texto('NOTAS', p.p, `(${p.texto}) ${pl.notas[p.i].texto}`, 0.12);
+      else if (p.k === 'janela') linha('JANELAS', p.a, p.b);
       else if (p.k === 'nome') { texto('AMBIENTES', p.p, p.texto, 0.2); if (p.sub) texto('AMBIENTES', p.p, p.sub, 0.15, -0.3); }
     });
     g(0, 'ENDSEC'); g(0, 'EOF');
@@ -224,8 +345,10 @@ const PLANTA = (() => {
 
   /* ---------- editor por toque ---------- */
   function editor(canvas, pl, ui) {
+    completar(pl);
     const ctx = canvas.getContext('2d');
-    let s = 60, ox = 0, oy = 0, modo = 'mover', ultimo = null, inicio = null, sel = null;
+    const AZUL_SEL = '#1A73E8';
+    let s = 60, ox = 0, oy = 0, modo = 'mover', ultimo = null, inicio = null, sel = null, peca = null;
     const hist = [], ptr = new Map();
     let gesto = null, rotulos = [], guias = [];
 
@@ -275,30 +398,40 @@ const PLANTA = (() => {
       }
       const { prims, areaTotal } = primitivas(pl);
       const esp = Math.max(3, Math.min(0.15 * s, 14));
+      const marcado = (tipo, i) => sel && sel.tipo === tipo && sel.i === i;
       prims.forEach(p => {
-        const marcado = sel && sel.tipo === (p.k === 'parede' ? 'parede' : p.k === 'nome' ? 'nome' : 'abertura') && sel.i === p.i;
-        if (p.k === 'parede') seg(p.a, p.b, marcado ? '#EE7828' : '#243956', esp);
+        if (p.k === 'parede') seg(p.a, p.b, marcado('parede', p.i) ? AZUL_SEL : '#243956', esp);
         else if (p.k === 'vao') seg(p.a, p.b, '#fff', esp + 1);
-        else if (p.k === 'porta') {
-          const cor = marcado ? '#EE7828' : '#4C6971';
-          seg(p.a, p.b, cor, 2);
-          p.arco.slice(1).forEach((q, i) => seg(p.arco[i], q, cor, 1));
+        else if (p.k === 'traco') {
+          const eu = p.ref && marcado(p.ref.tipo, p.ref.i);
+          p.pts.slice(1).forEach((q, i) => seg(p.pts[i], q, eu ? AZUL_SEL : p.cor, eu ? p.lw + 1 : p.lw));
         } else if (p.k === 'janela') {
-          const cor = marcado ? '#EE7828' : '#4C6971', d = esp / 2 / s;
+          const cor = marcado('abertura', p.i) ? AZUL_SEL : '#4C6971', d = esp / 2 / s;
           for (const k of [-1, 0, 1]) seg({ x: p.a.x + p.n.x * d * k, y: p.a.y + p.n.y * d * k }, { x: p.b.x + p.n.x * d * k, y: p.b.y + p.n.y * d * k }, cor, 1.5);
         }
       });
       rotulos = [];
-      pl.paredes.forEach((w, i) => {
+      if (pl.ver.cotas !== false) pl.paredes.forEach((w, i) => {
         const L = dist(w.a, w.b);
         if (L * s < 34) return;
-        const m = tela({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 });
-        rotulo(br(L), m.x, m.y, sel?.tipo === 'parede' && sel.i === i ? '#C85F16' : '#14202E', '500 12px Ubuntu');
+        const m = tela(posCota(pl, w));
+        rotulo(br(L), m.x, m.y, marcado('parede', i) ? AZUL_SEL : '#14202E', '500 12px Ubuntu');
         rotulos.push({ i, x: m.x, y: m.y, w: ctx.measureText(br(L)).width + 16 });
+      });
+      prims.filter(p => p.k === 'rotulo' && (s > 25 || p.camada === 'INSTALACOES')).forEach(p => {
+        const q = tela(p.p);
+        rotulo(p.texto, q.x, q.y, p.cor, '500 11px Ubuntu');
+      });
+      prims.filter(p => p.k === 'marca').forEach(p => {
+        const q = tela(p.p);
+        ctx.fillStyle = marcado('nota', p.i) ? AZUL_SEL : '#243956';
+        ctx.fillRect(q.x - 9, q.y - 9, 18, 18);
+        ctx.fillStyle = '#fff'; ctx.font = '700 12px Ubuntu'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(p.texto, q.x, q.y + 1);
       });
       prims.filter(p => p.k === 'nome').forEach(p => {
         const q = tela(p.p);
-        rotulo(p.texto, q.x, q.y - (p.sub ? 8 : 0), sel && sel.tipo === 'nome' && sel.i === p.i ? '#C85F16' : '#243956', '700 13px Ubuntu');
+        rotulo(p.texto, q.x, q.y - (p.sub ? 8 : 0), marcado('nome', p.i) ? AZUL_SEL : '#243956', '700 13px Ubuntu');
         if (p.sub) rotulo(p.sub, q.x, q.y + 9, '#5B6B7C', '400 12px Ubuntu');
       });
       if (modo === 'arrastar') pl.paredes.forEach(w => [w.a, w.b].forEach(p => {
@@ -324,7 +457,8 @@ const PLANTA = (() => {
       }
       if (gesto?.traco?.length > 1) gesto.traco.slice(1).forEach((q, i) => seg(gesto.traco[i], q, '#EE7828', 3));
       if (ultimo) { const q = tela(ultimo); ctx.fillStyle = '#EE7828'; ctx.beginPath(); ctx.arc(q.x, q.y, 7, 0, 7); ctx.fill(); }
-      ui.status(areaTotal ? `Área desenhada: ${br(areaTotal)} m²` : pl.paredes.length ? 'Feche o contorno para calcular a área' : 'Planta vazia');
+      const nada = !pl.paredes.length && !pl.moveis.length && !pl.linhas.length;
+      ui.status(areaTotal ? `Área desenhada: ${br(areaTotal)} m²` : pl.paredes.length ? 'Feche o contorno para calcular a área' : nada ? 'Planta vazia' : '');
     }
 
     function guardar() { hist.push(JSON.stringify(pl)); if (hist.length > 60) hist.shift(); }
@@ -338,7 +472,7 @@ const PLANTA = (() => {
       const m = paredeProxima(pl, p, tol);
       if (m) return P(m.q);
       let q = p;
-      if (ultimo && modo === 'parede') {
+      if (ultimo && (modo === 'parede' || modo === 'linha')) {
         const L = dist(ultimo, p), ang = Math.atan2(p.y - ultimo.y, p.x - ultimo.x);
         const alvo = Math.round(ang / (Math.PI / 4)) * (Math.PI / 4);
         if (Math.abs(ang - alvo) < 9 * Math.PI / 180) {
@@ -349,11 +483,84 @@ const PLANTA = (() => {
       return P({ x: Math.round(q.x / 0.05) * 0.05, y: Math.round(q.y / 0.05) * 0.05 });
     }
 
+    /* Empurra a peça até a face das paredes próximas sem mudar o giro; num canto, encosta nas duas. */
+    function rente(m) {
+      const a = (m.ang || 0) * Math.PI / 180, ex = { x: Math.cos(a), y: Math.sin(a) }, ey = { x: -ex.y, y: ex.x };
+      let primeira = null;
+      for (let passo = 0; passo < 2; passo++) {
+        let melhor = null;
+        pl.paredes.forEach(w => {
+          const r = projetar(m, w.a, w.b), c = dist(w.a, w.b);
+          if (r.t <= 0 || r.t >= 1 || !c) return;
+          let nx = -(w.b.y - w.a.y) / c, ny = (w.b.x - w.a.x) / c;
+          if ((m.x - r.q.x) * nx + (m.y - r.q.y) * ny < 0) { nx = -nx; ny = -ny; }
+          if (primeira && Math.abs(nx * primeira.x + ny * primeira.y) > 0.5) return; // a segunda tem de fazer canto
+          const meia = m.w / 2 * Math.abs(ex.x * nx + ex.y * ny) + m.d / 2 * Math.abs(ey.x * nx + ey.y * ny);
+          const falta = meia + ESP / 2 - r.d;
+          if (falta > -0.25 && (!melhor || Math.abs(falta) < Math.abs(melhor.falta))) melhor = { falta, x: nx, y: ny };
+        });
+        if (!melhor) return;
+        Object.assign(m, P({ x: m.x + melhor.x * melhor.falta, y: m.y + melhor.y * melhor.falta }));
+        primeira = melhor;
+      }
+    }
+    /* Ao colocar a peça, o fundo vira para a parede mais próxima; depois disso o giro é de quem editou. */
+    function encostar(m, girar = false) {
+      if (!MOBILIA.de(m.t).encosta) return;
+      if (girar) {
+        const w = paredeProxima(pl, m, m.d / 2 + ESP / 2 + 0.25);
+        if (w) {
+          let nx = m.x - w.q.x, ny = m.y - w.q.y, L = Math.hypot(nx, ny);
+          if (L < 1e-6) { const c = dist(w.w.a, w.w.b); nx = -(w.w.b.y - w.w.a.y) / c; ny = (w.w.b.x - w.w.a.x) / c; L = 1; }
+          nx /= L; ny /= L;
+          m.ang = (Math.round((Math.atan2(ny, nx) * 180 / Math.PI - 90) * 10) / 10 + 360) % 360;
+          Object.assign(m, P({ x: w.q.x + nx * (m.d / 2 + ESP / 2), y: w.q.y + ny * (m.d / 2 + ESP / 2) }));
+        }
+      }
+      rente(m);
+    }
+
+    /* O que está sob o dedo, na ordem em que faz sentido selecionar. */
+    function achar(p, comParedes = true) {
+      const tol = 20 / s;
+      const nota = pl.ver.notas === false ? -1 : pl.notas.findIndex(n => dist(n, p) < tol);
+      if (nota >= 0) return { tipo: 'nota', i: nota };
+      const nome = pl.ambientes.findIndex(a => dist(a, p) < 14 / s);
+      if (nome >= 0) return { tipo: 'nome', i: nome };
+      const noVao = pl.aberturas.findIndex(o => { const g = vao(pl, o); return g && projetar(p, g.a, g.b).d < 11 / s; });
+      let movel = null;
+      pl.moveis.forEach((m, i) => {
+        const c = MOBILIA.de(m.t);
+        if (pl.ver[c.ponto ? 'pontos' : 'moveis'] === false) return;
+        const a = -(m.ang || 0) * Math.PI / 180, dx = p.x - m.x, dy = p.y - m.y;
+        const x = dx * Math.cos(a) - dy * Math.sin(a), y = dx * Math.sin(a) + dy * Math.cos(a), folga = 6 / s;
+        const sobre = c.ponto ? Math.hypot(dx, dy) < tol : Math.abs(x) <= m.w / 2 + folga && Math.abs(y) <= m.d / 2 + folga;
+        if (sobre && (!movel || m.w * m.d < movel.area)) movel = { i, area: m.w * m.d };
+      });
+      if (noVao >= 0 && !(movel && MOBILIA.de(pl.moveis[movel.i].t).ponto)) return { tipo: 'abertura', i: noVao };
+      if (movel) return { tipo: 'movel', i: movel.i };
+      let abre = pl.aberturas.findIndex(o => dist(o, p) < Math.max(tol, o.w / 2));
+      if (abre < 0) abre = pl.aberturas.findIndex(o => { // o dedo sobre a folha aberta também seleciona a porta
+        const g = o.t === 'porta' && !desliza(o) && vao(pl, o);
+        if (!g) return false;
+        const { H, t, n } = folha(o, g), dx = p.x - H.x, dy = p.y - H.y, f = 8 / s;
+        return Math.hypot(dx, dy) <= o.w + f && dx * t.x + dy * t.y >= -f && dx * n.x + dy * n.y >= -f;
+      });
+      if (abre >= 0) return { tipo: 'abertura', i: abre };
+      const linha = pl.ver.linhas === false ? -1 : pl.linhas.findIndex(l => projetar(p, l.a, l.b).d < 14 / s);
+      if (linha >= 0) return { tipo: 'linha', i: linha };
+      const nome2 = pl.ambientes.findIndex(a => dist(a, p) < 32 / s);
+      if (nome2 >= 0) return { tipo: 'nome', i: nome2 };
+      const w = comParedes && paredeProxima(pl, p, 22 / s);
+      return w ? { tipo: 'parede', i: w.i } : null;
+    }
+    const abrirSelecao = alvo => { sel = alvo; desenhar(); return editarSelecao(); };
+
     async function toque(t) {
       const p = mundo(t);
       if (modo === 'mover' || modo === 'arrastar' || modo === 'mao') {
         const r = rotulos.find(r => Math.abs(t.x - r.x) <= Math.max(r.w / 2, 22) && Math.abs(t.y - r.y) <= 18);
-        if (r) { sel = { tipo: 'parede', i: r.i }; desenhar(); return editarSelecao(); }
+        if (r) return abrirSelecao({ tipo: 'parede', i: r.i });
         if (modo === 'mao') return;
       }
       if (modo === 'parede') {
@@ -365,6 +572,17 @@ const PLANTA = (() => {
           guardar(); addParede(pl, ultimo, q);
           ultimo = fecha ? null : q;
           mudou();
+        }
+        desenhar();
+      } else if (modo === 'linha') {
+        const alvo = !ultimo && achar(p, false);
+        if (alvo?.tipo === 'linha') return abrirSelecao(alvo);
+        const q = encaixar(p);
+        if (!ultimo) ultimo = q;
+        else {
+          const de = ultimo;
+          ultimo = null;
+          if (!mesmo(q, de)) { guardar(); pl.linhas.push({ a: { ...de }, b: { ...q }, nota: '' }); pl.ver.linhas = true; mudou(); }
         }
         desenhar();
       } else if (modo === 'retangulo') {
@@ -381,29 +599,59 @@ const PLANTA = (() => {
         addParede(pl, a, b); addParede(pl, b, d); addParede(pl, d, e); addParede(pl, e, a);
         if (r.nome.trim()) pl.ambientes.push({ x: q.x + l / 2, y: q.y + c / 2, nome: r.nome.trim() });
         mudou(); enquadrar();
-      } else if (modo === 'porta' || modo === 'janela') {
+      } else if (modo === 'porta' || modo === 'janela' || modo === 'vao') {
+        const alvo = achar(p, false);
+        if (alvo?.tipo === 'abertura') return abrirSelecao(alvo);
         const m = paredeProxima(pl, p, 28 / s);
         if (!m) return ui.avisar('Toque sobre uma parede.');
         guardar();
-        pl.aberturas.push({ t: modo, ...P(m.q), w: modo === 'porta' ? 0.8 : 1.2 });
-        sel = { tipo: 'abertura', i: pl.aberturas.length - 1 };
-        mudou(); editarSelecao();
+        pl.aberturas.push({ t: modo, ...P(m.q), w: modo === 'janela' ? 1.2 : 0.8 });
+        mudou();
+        return abrirSelecao({ tipo: 'abertura', i: pl.aberturas.length - 1 });
+      } else if (modo === 'movel' || modo === 'ponto') {
+        const alvo = achar(p, false);
+        if (alvo?.tipo === 'movel' && (modo === 'movel' || MOBILIA.de(pl.moveis[alvo.i].t).ponto)) return abrirSelecao(alvo);
+        if (!peca) return;
+        const c = MOBILIA.de(peca);
+        guardar();
+        const novo = { t: c.id, ...P(p), w: c.l, d: c.p, ang: 0 };
+        encostar(novo, true);
+        pl.moveis.push(novo); pl.ver[c.ponto ? 'pontos' : 'moveis'] = true;
+        sel = { tipo: 'movel', i: pl.moveis.length - 1 };
+        mudou();
+        if (c.id === 'livre') return editarSelecao();
+      } else if (modo === 'nota') {
+        const alvo = achar(p, false);
+        if (alvo?.tipo === 'nota') return abrirSelecao(alvo);
+        const r = await ui.ficha('Nota na planta', [{ n: 'texto', r: 'Anotação', v: '', tipo: 'area' }], [], false);
+        if (!r || !r.v.texto.trim()) return;
+        guardar(); pl.notas.push({ ...P(p), texto: r.v.texto.trim() }); pl.ver.notas = true; mudou();
       } else if (modo === 'nome') {
-        const r = await ui.perguntar('Nome do ambiente', [{ n: 'nome', r: 'Ex.: Sala, Quarto 1', v: '' }]);
-        if (!r || !r.nome.trim()) return;
-        guardar(); pl.ambientes.push({ ...P(p), nome: r.nome.trim() }); mudou();
+        const alvo = achar(p, false);
+        if (alvo?.tipo === 'nome') return abrirSelecao(alvo);
+        const r = await ui.ficha('Novo ambiente', camposAmbiente({ nome: '' }), [], false);
+        if (!r || !r.v.nome.trim()) return;
+        guardar(); const a = { ...P(p) }; aplicarAmbiente(a, r.v); pl.ambientes.push(a); mudou();
       } else {
-        sel = null;
-        const tol = 22 / s;
-        const n = pl.ambientes.findIndex(a => dist(a, p) < tol * 1.4);
-        const a = pl.aberturas.findIndex(o => dist(o, p) < Math.max(tol, o.w / 2));
-        const m = paredeProxima(pl, p, tol);
-        if (n >= 0) sel = { tipo: 'nome', i: n };
-        else if (a >= 0) sel = { tipo: 'abertura', i: a };
-        else if (m) sel = { tipo: 'parede', i: m.i };
-        desenhar();
-        if (sel) editarSelecao();
+        const alvo = achar(p);
+        sel = null; desenhar();
+        if (alvo) return abrirSelecao(alvo);
       }
+    }
+
+    const medida = v => v || v === 0 ? br(v) : '';
+    const lido = v => String(v).trim() && num(v) >= 0 ? num(v) : null;
+    const camposAmbiente = a => [
+      { n: 'nome', r: 'Nome do ambiente (ex.: Sala, Quarto 1)', v: a.nome },
+      { n: 'pd', r: 'Pé-direito (m)', v: medida(a.pd), tipo: 'numero' },
+      { n: 'piso', r: 'Piso', v: a.piso, tipo: 'lista', opcoes: ['Cerâmica', 'Porcelanato', 'Cimentado', 'Madeira', 'Vinílico', 'Laminado', 'Pedra', 'Terra batida', 'Outro'] },
+      { n: 'parede', r: 'Paredes', v: a.parede, tipo: 'lista', opcoes: ['Pintura', 'Cerâmica até meia altura', 'Cerâmica até o teto', 'Reboco sem pintura', 'Tijolo aparente', 'Madeira', 'Textura', 'Outro'] },
+      { n: 'teto', r: 'Teto', v: a.teto, tipo: 'lista', opcoes: ['Laje pintada', 'Forro de gesso', 'Forro de PVC', 'Forro de madeira', 'Telhado aparente', 'Outro'] },
+      { n: 'obs', r: 'Anotações', v: a.obs, tipo: 'area' }];
+    function aplicarAmbiente(a, v) {
+      a.nome = v.nome.trim() || a.nome;
+      a.pd = lido(v.pd);
+      for (const k of ['piso', 'parede', 'teto', 'obs']) a[k] = v[k].trim();
     }
 
     async function editarSelecao() {
@@ -417,22 +665,107 @@ const PLANTA = (() => {
         } else if (r) { guardar(); pl.paredes.splice(i, 1); mudou(); }
       } else if (tipo === 'abertura') {
         const o = pl.aberturas[i];
-        r = await ui.perguntar(o.t === 'porta' ? 'Porta' : 'Janela', [{ n: 'v', r: 'Largura (m)', v: br(o.w), modo: 'decimal' }], true);
-        if (r && !r.apagar) { const v = num(r.v); if (v > 0) { guardar(); o.w = v; mudou(); } }
-        else if (r) { guardar(); pl.aberturas.splice(i, 1); mudou(); }
+        const campos = [{ n: 'w', r: 'Largura (m)', v: br(o.w), tipo: 'numero' }, { n: 'h', r: 'Altura (m)', v: medida(o.h), tipo: 'numero' }];
+        if (o.t === 'janela') campos.push({ n: 'peitoril', r: 'Peitoril, do piso até a janela (m)', v: medida(o.peitoril), tipo: 'numero' });
+        if (o.t !== 'vao') campos.push({ n: 'modelo', r: 'Tipo', v: o.modelo, tipo: 'lista', opcoes: MODELOS[o.t] },
+          { n: 'material', r: 'Material', v: o.material, tipo: 'lista', opcoes: MATERIAIS[o.t] },
+          { n: 'estado', r: 'Estado de conservação', v: o.estado, tipo: 'lista', opcoes: ['Bom', 'Regular', 'Ruim'] });
+        campos.push({ n: 'obs', r: 'Anotações', v: o.obs, tipo: 'area' });
+        const gira = o.t !== 'porta' ? [] : desliza(o) ? [['lado', '⇅ Folha no outro lado']]
+          : [['lado', '⇅ Abrir para o outro lado'], ['dob', '⇄ Trocar a dobradiça']];
+        r = await ui.ficha(NOMES_ABERTURA[o.t], campos, gira);
+        if (r?.apagar) { guardar(); pl.aberturas.splice(i, 1); mudou(); }
+        else if (r) {
+          guardar();
+          const v = r.v;
+          if (num(v.w) > 0) o.w = num(v.w);
+          o.h = lido(v.h);
+          if ('peitoril' in v) o.peitoril = lido(v.peitoril);
+          for (const k of ['modelo', 'material', 'estado', 'obs']) if (k in v) o[k] = v[k].trim();
+          if (r.acao === 'lado') o.lado = -(o.lado || 1);
+          if (r.acao === 'dob') o.dob = o.dob ? 0 : 1;
+          mudou();
+        }
+      } else if (tipo === 'movel') {
+        const m = pl.moveis[i], c = MOBILIA.de(m.t);
+        const campos = c.ponto
+          ? [{ n: 'nome', r: 'Identificação (opcional)', v: m.nome }, { n: 'alt', r: 'Altura do piso (m)', v: medida(m.alt), tipo: 'numero' }]
+          : [{ n: 'nome', r: 'Nome (opcional)', v: m.nome }, { n: 'w', r: 'Largura (m)', v: br(m.w), tipo: 'numero' },
+            { n: 'd', r: 'Profundidade (m)', v: br(m.d), tipo: 'numero' }, { n: 'ang', r: 'Rotação (graus)', v: br(m.ang || 0, 0), tipo: 'numero' }];
+        campos.push({ n: 'obs', r: 'Anotações', v: m.obs, tipo: 'area' });
+        r = await ui.ficha(c.nome, campos, c.ponto ? [['copiar', 'Duplicar']] : [['girar', '↻ Girar 90°'], ['copiar', 'Duplicar']]);
+        if (r?.apagar) { guardar(); pl.moveis.splice(i, 1); mudou(); }
+        else if (r) {
+          guardar();
+          const v = r.v;
+          m.nome = v.nome.trim(); m.obs = v.obs.trim();
+          if (c.ponto) m.alt = lido(v.alt);
+          else {
+            if (num(v.w) > 0) m.w = num(v.w);
+            if (num(v.d) > 0) m.d = num(v.d);
+            // o ângulo só muda se o campo foi editado, para não arredondar o que a parede definiu
+            if (v.ang !== br(m.ang || 0, 0) && Number.isFinite(num(v.ang))) m.ang = ((num(v.ang) % 360) + 360) % 360;
+          }
+          if (r.acao === 'girar') m.ang = ((m.ang || 0) + 90) % 360;
+          encostar(m);
+          if (r.acao === 'copiar') pl.moveis.push({ ...m, ...P({ x: m.x + 0.3, y: m.y + 0.3 }) });
+          mudou();
+        }
+      } else if (tipo === 'linha') {
+        const l = pl.linhas[i];
+        r = await ui.ficha('Linha auxiliar', [{ n: 'v', r: 'Comprimento (m)', v: br(dist(l.a, l.b)), tipo: 'numero' }, { n: 'nota', r: 'Anotação (ex.: diagonal, viga, projeção)', v: l.nota }]);
+        if (r?.apagar) { guardar(); pl.linhas.splice(i, 1); mudou(); }
+        else if (r) {
+          guardar();
+          l.nota = r.v.nota.trim();
+          const v = num(r.v.v), L = dist(l.a, l.b);
+          if (v > 0 && L && r.v.v !== br(L)) l.b = P({ x: l.a.x + (l.b.x - l.a.x) * v / L, y: l.a.y + (l.b.y - l.a.y) * v / L });
+          mudou();
+        }
+      } else if (tipo === 'nota') {
+        r = await ui.ficha('Nota na planta', [{ n: 'texto', r: 'Anotação', v: pl.notas[i].texto, tipo: 'area' }]);
+        if (r?.apagar) { guardar(); pl.notas.splice(i, 1); mudou(); }
+        else if (r && r.v.texto.trim()) { guardar(); pl.notas[i].texto = r.v.texto.trim(); mudou(); }
       } else {
-        r = await ui.perguntar('Ambiente', [{ n: 'v', r: 'Nome', v: pl.ambientes[i].nome }], true);
-        if (r && !r.apagar) { if (r.v.trim()) { guardar(); pl.ambientes[i].nome = r.v.trim(); mudou(); } }
-        else if (r) { guardar(); pl.ambientes.splice(i, 1); mudou(); }
+        r = await ui.ficha('Ambiente', camposAmbiente(pl.ambientes[i]));
+        if (r?.apagar) { guardar(); pl.ambientes.splice(i, 1); mudou(); }
+        else if (r) { guardar(); aplicarAmbiente(pl.ambientes[i], r.v); mudou(); }
       }
       sel = null; desenhar();
     }
 
     const local = e => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     const vertices = () => pl.paredes.flatMap(w => [w.a, w.b]);
+    /* Móveis, notas e linhas se arrastam ao editar; portas, janelas e nomes só no modo Arrastar. */
+    function pegarItem(p, tudo) {
+      const alvo = achar(p, false);
+      // linhas, portas, janelas e nomes só se movem no modo Arrastar, para a navegação não os tirar do lugar
+      if (!alvo || (!tudo && ['abertura', 'nome', 'linha'].includes(alvo.tipo))) return null;
+      if (modo === 'ponto' && !(alvo.tipo === 'movel' && MOBILIA.de(pl.moveis[alvo.i].t).ponto)) return null;
+      const lista = { movel: 'moveis', nota: 'notas', nome: 'ambientes', abertura: 'aberturas', linha: 'linhas' }[alvo.tipo];
+      const obj = pl[lista][alvo.i];
+      let ponta = null;
+      if (alvo.tipo === 'linha') ponta = dist(p, obj.a) < 24 / s ? 'a' : dist(p, obj.b) < 24 / s ? 'b' : null;
+      return { item: alvo, obj, ponta, ini: p, orig: JSON.stringify(obj), antes: JSON.stringify(pl) };
+    }
+    function arrastarItem(a, p) {
+      const o = JSON.parse(a.orig), dx = p.x - a.ini.x, dy = p.y - a.ini.y, mais = q => P({ x: q.x + dx, y: q.y + dy });
+      sel = a.item;
+      if (a.item.tipo === 'abertura') {
+        const m = paredeProxima(pl, mais(o), 40 / s);
+        if (m) Object.assign(a.obj, P(m.q));
+      } else if (a.item.tipo === 'linha') {
+        if (a.ponta) a.obj[a.ponta] = encaixar(p);
+        else { a.obj.a = mais(o.a); a.obj.b = mais(o.b); }
+      } else {
+        Object.assign(a.obj, mais(o));
+        if (a.item.tipo === 'movel') encostar(a.obj);
+      }
+    }
     function pegar(p) {
       let canto = null;
       vertices().forEach(v => { if (dist(p, v) < 24 / s && (!canto || dist(p, v) < dist(p, canto))) canto = v; });
+      if (!canto) { const item = pegarItem(p, true); if (item) return item; }
       let alvos;
       if (canto) alvos = [P(canto)];
       else {
@@ -444,6 +777,7 @@ const PLANTA = (() => {
       return { canto: canto && refs[0], refs: refs.map(r => ({ r, x: r.x, y: r.y })), ini: p, presas: prender(pl), amb: guardarAmbientes(pl), antes: JSON.stringify(pl) };
     }
     function arrastar(a, p) {
+      if (a.item) return arrastarItem(a, p);
       let dx = p.x - a.ini.x, dy = p.y - a.ini.y;
       const movidos = new Set(a.refs.map(m => m.r)), parados = vertices().filter(v => !movidos.has(v)), tol = 12 / s;
       guias = [];
@@ -475,9 +809,12 @@ const PLANTA = (() => {
     function concluirArrasto(a) {
       guias = [];
       hist.push(a.antes); if (hist.length > 60) hist.shift();
-      reporAmbientes(a.amb); refazer(pl); mudou();
+      if (a.item) sel = null;
+      else { reporAmbientes(a.amb); refazer(pl); }
+      mudou();
     }
     function cancelarArrasto(a) {
+      if (a.item) { Object.assign(a.obj, JSON.parse(a.orig)); sel = null; return; }
       a.refs.forEach(m => { m.r.x = m.x; m.r.y = m.y; });
       guias = []; soltar(a.presas);
     }
@@ -507,6 +844,7 @@ const PLANTA = (() => {
       if (ptr.size === 1) {
         gesto = { ini: local(e), ant: local(e), andou: false };
         if (modo === 'arrastar') gesto.pego = pegar(mundo(gesto.ini));
+        else if (modo === 'mover' || modo === 'movel' || modo === 'ponto') gesto.pego = pegarItem(mundo(gesto.ini), false);
         if (modo === 'mao') gesto.traco = [mundo(gesto.ini)];
       } else if (gesto) {
         // segundo dedo: é zoom, então desfaz o arrasto ou o traço começado
@@ -561,7 +899,8 @@ const PLANTA = (() => {
     ajustarTamanho(); enquadrar();
 
     return {
-      modo(m) { modo = m; ultimo = inicio = null; sel = null; guias = []; desenhar(); },
+      modo(m, item = null) { modo = m; peca = item; ultimo = inicio = null; sel = null; guias = []; desenhar(); },
+      camadas(ver) { pl.ver = ver; sel = null; mudou(); },
       enquadrar,
       esquadrar() {
         if (!pl.paredes.length) return ui.avisar('Desenhe as paredes primeiro.');
@@ -574,7 +913,7 @@ const PLANTA = (() => {
         const a = hist.pop();
         if (!a) return;
         const v = JSON.parse(a);
-        pl.paredes = v.paredes; pl.aberturas = v.aberturas; pl.ambientes = v.ambientes;
+        LISTAS.forEach(k => pl[k] = v[k] || []); pl.ver = v.ver || {};
         ultimo = inicio = null; sel = null; mudou();
       },
       /* Acrescenta um contorno medido em AR, ao lado do que já existe. */
@@ -612,5 +951,5 @@ const PLANTA = (() => {
     return out;
   }
 
-  return { vazia, editor, primitivas, limites, dxf, regularizar, addParede, faces, esticar, dist, esquadrar, contornoDoTraco };
+  return { vazia, completar, editor, primitivas, posCota, quadros, limites, dxf, regularizar, addParede, faces, esticar, dist, esquadrar, contornoDoTraco };
 })();

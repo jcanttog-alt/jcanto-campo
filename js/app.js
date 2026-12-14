@@ -2,7 +2,7 @@
 /* Telas e navegação. */
 
 (() => {
-  const VERSAO_APP = '2.1';
+  const VERSAO_APP = '2.2';
   const MODOS = {
     arq: {
       nome: 'Arquitetura', sub: 'Visitas técnicas e levantamentos',
@@ -79,6 +79,63 @@
   }
   const confirmar = async (titulo, ok = 'Apagar') => !!(await perguntar(titulo, [], false, ok));
 
+  /* Diálogo preso ao rodapé, para a planta continuar aparecendo em cima. */
+  function folha(html, ligar) {
+    return new Promise(res => {
+      const d = $('#dialogo');
+      fecharDialogo?.();
+      d.classList.add('folha');
+      d.innerHTML = html;
+      let aberto = true;
+      const fim = valor => {
+        if (!aberto) return;
+        aberto = false; fecharDialogo = null;
+        VOZ.parar(); // encerra um ditado aberto dentro da ficha
+        d.classList.remove('folha');
+        if (d.open) d.close();
+        res(valor);
+      };
+      fecharDialogo = () => fim(null);
+      d.oncancel = e => { e.preventDefault(); fim(null); };
+      ligar(d.querySelector('form'), fim);
+      d.showModal();
+      d.scrollTop = 0;
+      document.activeElement?.blur(); // não abrir o teclado antes de a pessoa escolher o campo
+    });
+  }
+  /* campos: {n, r, v, tipo: 'numero' | 'lista' | 'area' | 'marca'}. Devolve {acao, v}, {apagar} ou null. */
+  function ficha(titulo, campos, acoes = [], apagavel = true) {
+    const campo = c => {
+      const v = c.v ?? '';
+      if (c.tipo === 'area') return campoTexto(c.n, c.r, v);
+      if (c.tipo === 'marca') return `<label class="opc"><input type="checkbox" name="${c.n}" ${c.v ? 'checked' : ''}>${esc(c.r)}</label>`;
+      if (c.tipo === 'lista') return `<label>${esc(c.r)}<select name="${c.n}"><option value="">Não informado</option>${
+        [...new Set([...c.opcoes, v].filter(Boolean))].map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+      return `<label>${esc(c.r)}<input name="${c.n}" value="${esc(v)}" inputmode="${c.tipo === 'numero' ? 'decimal' : 'text'}" autocomplete="off"></label>`;
+    };
+    return folha(`<form><h3>${esc(titulo)}</h3>
+      ${acoes.length ? `<div class="acoes">${acoes.map(([a, r]) => `<button class="b" value="${a}">${r}</button>`).join('')}</div>` : ''}
+      ${campos.map(campo).join('')}
+      <div class="linha fim">${apagavel ? '<button class="b perigo" value="apagar">Apagar</button>' : ''}<span class="esp"></span>
+      <button class="b" value="cancelar" formnovalidate>Cancelar</button><button class="b forte" value="ok" data-ok>OK</button></div></form>`, (form, fim) => {
+      form.onsubmit = e => {
+        e.preventDefault();
+        const acao = e.submitter?.value || 'ok';
+        if (acao === 'cancelar') return fim(null);
+        if (acao === 'apagar') return fim({ apagar: true });
+        VOZ.parar(); // o trecho ainda sendo ditado entra no campo antes da leitura
+        fim({ acao, v: Object.fromEntries(campos.map(c => [c.n, c.tipo === 'marca' ? form.elements[c.n].checked : form.elements[c.n].value])) });
+      };
+      form.onkeydown = e => { if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); form.querySelector('[data-ok]').click(); } };
+    });
+  }
+  /* grupos: [[título, [[id, rótulo]]]]. Devolve o id escolhido ou null. */
+  const escolher = (titulo, grupos) => folha(`<form><h3>${esc(titulo)}</h3>
+    ${grupos.map(([g, itens]) => `${g ? `<h4>${esc(g)}</h4>` : ''}<div class="escolhas">${itens.map(([id, r]) => `<button class="b" value="${id}">${esc(r)}</button>`).join('')}</div>`).join('')}
+    <div class="linha fim"><span class="esp"></span><button class="b" value="">Cancelar</button></div></form>`, (form, fim) => {
+    form.onsubmit = e => { e.preventDefault(); fim(e.submitter?.value || null); };
+  });
+
   /* menus suspensos: abrir um fecha os outros; tocar fora fecha todos */
   document.addEventListener('click', e => {
     document.querySelectorAll('details.menu[open]').forEach(m => { if (!m.contains(e.target) || e.target.closest('.menu-itens button, .menu-itens a')) m.open = false; });
@@ -94,7 +151,20 @@
     fecharDialogo = () => { fecharDialogo = null; if (d.open) d.close(); };
     d.showModal();
   }
-  const avisarVoz = msg => msg.includes('\n') ? explicar('Microfone', msg) : avisar(msg);
+  /* Com uma ficha aberta o aviso fica dentro dela: por baixo não apareceria, e outro diálogo apagaria o que foi digitado. */
+  const avisarVoz = msg => {
+    const d = $('#dialogo');
+    if (!d.open) return msg.includes('\n') ? explicar('Microfone', msg) : avisar(msg);
+    let p = d.querySelector('.aviso-ficha');
+    if (!p) {
+      p = document.createElement('p');
+      p.className = 'aviso-ficha';
+      const rodape = d.querySelector('form > .linha:last-child');
+      rodape ? rodape.before(p) : d.append(p);
+    }
+    p.textContent = msg;
+    p.scrollIntoView({ block: 'center' });
+  };
   const gravandoAgora = () => gravacao && (avisar('Pare a gravação antes: o celular não grava e transcreve ao mesmo tempo.'), true);
 
   /* ---------- ditado por voz ---------- */
@@ -379,37 +449,62 @@
     if (location.hash !== rota) return;
     view.innerHTML = `<div class="planta">
       <div class="ferramentas" id="ferr">
-        ${[['mover', 'Editar'], ['arrastar', 'Arrastar'], ['mao', 'À mão'], ['parede', 'Parede'], ['retangulo', 'Por medida'], ['porta', 'Porta'], ['janela', 'Janela'], ['nome', 'Nome']]
+        ${[['mover', 'Editar'], ['arrastar', 'Arrastar'], ['movel', 'Móveis'], ['porta', 'Porta'], ['janela', 'Janela'], ['linha', 'Linha aux.'], ['nota', 'Nota'], ['mao', 'À mão'], ['parede', 'Parede'], ['retangulo', 'Por medida'], ['vao', 'Vão livre'], ['ponto', 'Pontos'], ['nome', 'Ambiente']]
         .map(([m, t], i) => `<button data-m="${m}" class="${i ? '' : 'ativa'}">${t}</button>`).join('')}
       </div>
       <div class="status"><span id="st"></span><span id="dica"></span></div>
       <canvas id="cv"></canvas>
       <div class="ferramentas">
-        <button id="esq">Alinhar 90°</button><button id="desf">Desfazer</button><button id="enq">Enquadrar</button><button id="ar1">Medir (AR)</button><button id="dxf">DXF</button>
+        <button id="desf">Desfazer</button><button id="esq">Alinhar 90°</button><button id="enq">Enquadrar</button><button id="maisp">Mais ⋯</button>
       </div></div>`;
     const dicas = {
-      mover: 'Toque numa medida ou numa parede para digitar o valor da trena.', arrastar: 'Arraste um canto ou uma parede. Ela encaixa em ângulo reto quando chega perto.',
+      mover: 'Toque em qualquer item para editar. Arraste móveis e notas.', arrastar: 'Arraste cantos, paredes, portas, janelas e móveis.',
       mao: 'Desenhe o contorno com um dedo: os traços viram paredes retas. Dois dedos movem.',
       parede: 'Toque canto por canto. Toque no último ponto para encerrar.',
-      retangulo: 'Toque onde fica o canto superior esquerdo.', porta: 'Toque na parede.', janela: 'Toque na parede.', nome: 'Toque dentro do ambiente.',
+      retangulo: 'Toque onde fica o canto superior esquerdo.', porta: 'Toque na parede. Numa porta já colocada, toque para editar.',
+      janela: 'Toque na parede. Numa janela já colocada, toque para editar.', vao: 'Toque na parede.', nome: 'Toque dentro do ambiente.',
+      linha: 'Toque no início e no fim da linha tracejada. Toque numa linha para editar.', nota: 'Toque onde fica a observação.',
     };
     $('#dica').textContent = dicas.mover;
-    editorPlanta = PLANTA.editor($('#cv'), visita.planta, { perguntar, avisar, salvar, status: t => $('#st').textContent = t });
-    $('#ferr').onclick = e => {
-      const b = e.target.closest('button');
-      if (!b) return;
-      $('#ferr .ativa').classList.remove('ativa'); b.classList.add('ativa');
-      $('#dica').textContent = dicas[b.dataset.m];
-      editorPlanta.modo(b.dataset.m);
+    editorPlanta = PLANTA.editor($('#cv'), visita.planta, { perguntar, ficha, avisar, salvar, status: t => $('#st').textContent = t });
+    const ativar = (m, dica, item) => {
+      $('#ferr .ativa').classList.remove('ativa'); $(`#ferr [data-m="${m}"]`).classList.add('ativa');
+      $('#dica').textContent = dica || dicas[m];
+      editorPlanta.modo(m, item);
+    };
+    $('#ferr').onclick = async e => {
+      const m = e.target.closest('button')?.dataset.m;
+      if (!m) return;
+      if (m !== 'movel' && m !== 'ponto') return ativar(m);
+      const id = await escolher(m === 'movel' ? 'Qual móvel?' : 'Qual ponto?', m === 'movel' ? MOBILIA.moveis() : MOBILIA.pontos());
+      if (location.hash !== rota) return;
+      if (!id) return ativar('mover');
+      ativar(m, `Toque onde fica: ${MOBILIA.de(id).nome}. Arraste para ajustar; toque na peça para editar.`, id);
     };
     $('#esq').onclick = () => editorPlanta.esquadrar();
     $('#desf').onclick = () => editorPlanta.desfazer();
     $('#enq').onclick = () => editorPlanta.enquadrar();
-    $('#dxf').onclick = () => {
+    const exportarDXF = () => {
       if (!visita.planta.paredes.length) return avisar('Desenhe a planta antes de exportar.');
       entregar(new Blob([PLANTA.dxf(visita.planta)], { type: 'application/dxf' }), `planta-${nomeBase()}.dxf`);
     };
-    $('#ar1').onclick = async () => {
+    const exportarImagem = async () => {
+      if (!visita.planta.paredes.length) return avisar('Desenhe a planta antes de exportar.');
+      await DESENHOS.fontes();
+      entregar(await DESENHOS.blobDe(DESENHOS.planta(visita.planta, 900)), `planta-${nomeBase()}.png`);
+    };
+    const camadas = async () => {
+      const ver = visita.planta.ver || {};
+      const nomes = [['cotas', 'Medidas das paredes'], ['codigos', 'Códigos de portas e janelas'], ['moveis', 'Móveis'], ['pontos', 'Pontos de instalação'], ['linhas', 'Linhas auxiliares'], ['notas', 'Notas']];
+      const r = await ficha('Mostrar na planta', nomes.map(([n, t]) => ({ n, r: t, v: ver[n] !== false, tipo: 'marca' })), [], false);
+      if (r && location.hash === rota) editorPlanta.camadas(r.v);
+    };
+    const verQuadros = () => {
+      const q = PLANTA.quadros(visita.planta);
+      if (!q.length) return avisar('Ainda não há portas, janelas, ambientes, móveis ou notas.');
+      explicar('Quadros da planta', q.map(t => t.titulo.toUpperCase() + '\n' + t.linhas.map(l => l.map((v, i) => v === '—' ? '' : t.colunas[i][0] === 'Qtd.' ? v + ' un.' : v).filter(Boolean).join(' · ')).join('\n')).join('\n\n'));
+    };
+    const medirAR = async () => {
       if (!temAR) return avisar('Este aparelho ou navegador não tem medição em AR. É preciso Chrome no Android com ARCore, em endereço https. Desenhe à mão ou use "Por medida".');
       try {
         const pts = await AR.medir();
@@ -419,6 +514,11 @@
         editorPlanta.addContorno(PLANTA.regularizar(pts, /^s/i.test(r.esq.trim())), r.nome.trim());
         avisar('Medida em AR é aproximada. Confira cada parede com a trena.');
       } catch (e) { avisar(e.message); }
+    };
+    $('#maisp').onclick = async () => {
+      const a = await escolher('Planta', [['', [['camadas', 'Mostrar / ocultar'], ['quadros', 'Ver quadros'], ['img', 'Exportar imagem'], ['dxf', 'Exportar DXF'], ['ar', 'Medir com a câmera (AR)']]]]);
+      if (location.hash !== rota) return;
+      await ({ camadas, quadros: verQuadros, img: exportarImagem, dxf: exportarDXF, ar: medirAR }[a])?.();
     };
   }
 
