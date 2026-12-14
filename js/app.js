@@ -2,7 +2,7 @@
 /* Telas e navegação. */
 
 (() => {
-  const VERSAO_APP = '2.0';
+  const VERSAO_APP = '2.1';
   const MODOS = {
     arq: {
       nome: 'Arquitetura', sub: 'Visitas técnicas e levantamentos',
@@ -84,6 +84,19 @@
     document.querySelectorAll('details.menu[open]').forEach(m => { if (!m.contains(e.target) || e.target.closest('.menu-itens button, .menu-itens a')) m.open = false; });
   });
 
+  /* Aviso com várias linhas, que fica na tela até a pessoa fechar. */
+  function explicar(titulo, texto) {
+    const d = $('#dialogo');
+    fecharDialogo?.();
+    d.innerHTML = `<form method="dialog"><h3>${esc(titulo)}</h3><p style="white-space:pre-line">${esc(texto)}</p>
+      <div class="linha"><span class="esp"></span><button class="b forte">Entendi</button></div></form>`;
+    d.oncancel = null;
+    fecharDialogo = () => { fecharDialogo = null; if (d.open) d.close(); };
+    d.showModal();
+  }
+  const avisarVoz = msg => msg.includes('\n') ? explicar('Microfone', msg) : avisar(msg);
+  const gravandoAgora = () => gravacao && (avisar('Pare a gravação antes: o celular não grava e transcreve ao mesmo tempo.'), true);
+
   /* ---------- ditado por voz ---------- */
   const campoTexto = (nome, rotulo, valor, dica = '') => `<label>${esc(rotulo)}
     <span class="voz"><textarea name="${nome}" rows="3" placeholder="${esc(dica)}">${esc(valor)}</textarea>
@@ -92,7 +105,8 @@
     const b = e.target.closest('.mic');
     if (!b) return;
     e.preventDefault();
-    VOZ.ditar(b, b.parentElement.querySelector('textarea'), avisar);
+    if (gravandoAgora()) return;
+    VOZ.ditar(b, b.parentElement.querySelector('textarea'), avisarVoz);
   });
 
   /* ---------- moldura ---------- */
@@ -149,7 +163,7 @@
       ${bloco('croquis', 'Croqui à mão', `${visita.croquis.length} folha(s)`)}
       ${bloco('gps', 'Terreno por GPS', `${visita.pontos.length} ponto(s)`)}
       ${bloco('equipamentos', 'Equipamentos', `${feitos} de ${visita.equipamentos.length} prontos`)}
-      ${bloco('notas', 'Anotações', `${visita.anotacoes.length} nota(s)`)}
+      ${bloco('notas', 'Anotações', `${visita.anotacoes.length} nota(s) · transcrever`)}
       ${visita.modo === 'per' ? bloco('importar', 'Importar processo', 'Preenche os dados') : ''}
       ${bloco('relatorio', 'Relatório', 'PDF ou Word')}
       </div>
@@ -645,12 +659,17 @@
     const audios = await DB.arquivos(visita.id, 'audio');
     topo('Anotações', '#/v/' + visita.id);
     const l = visita.anotacoes;
-    view.innerHTML = `<form id="add">${campoTexto('t', 'Nova anotação', '', 'Observações e lembretes diversos')}<button class="b forte largo">Guardar anotação</button></form>
+    view.innerHTML = `<form id="add">${campoTexto('t', 'Nova anotação', '', 'Observações e lembretes diversos')}
+      <button type="button" class="b largo" id="conversa">🗣 Transcrever conversa</button>
+      <p class="nota">Escreve o que for dito na caixa acima, para o briefing ou a diligência. Precisa de internet e do app aberto; o celular pode apitar nas pausas. Avise quem está sendo ouvido.</p>
+      <button class="b forte largo">Guardar anotação</button></form>
       <button class="b largo" id="rec">⏺ Gravar áudio (funciona sem internet)</button>
+      <p class="nota">A gravação guarda só o som: ela não vira texto depois.</p>
       ${audios.map(a => `<div class="item audio" data-id="${a.id}"><small>${dataHora(a.quando)} · ${duracao(a.segundos || 0)}</small><audio controls preload="metadata" src="${urlDe(a.blob)}"></audio>
         <div class="linha"><span class="esp"></span><button class="b" data-a="enviar">Enviar</button><button class="b perigo" data-a="apagar">Apagar</button></div></div>`).reverse().join('')}
       ${l.map((a, i) => `<div class="item nota-item"><small>${dataHora(a.quando)}</small><p>${esc(a.texto)}</p>
-        <div class="linha"><span class="esp"></span><button class="b" data-ed="${i}">Editar</button><button class="b perigo" data-del="${i}">Apagar</button></div></div>`).reverse().join('')}`;
+        <div class="linha"><span class="esp"></span><button class="b" data-ed="${i}">Editar</button><button class="b perigo" data-del="${i}">Apagar</button></div></div>`).reverse().join('')}
+      <button class="b largo" id="txt">Enviar todo o texto (.txt)</button>`;
     const ta = view.querySelector('textarea');
     ta.value = visita.rascunho || '';
     ta.oninput = () => { visita.rascunho = ta.value; salvar(); };
@@ -660,6 +679,27 @@
       VOZ.parar();
       l.push({ id: uid(), texto: ta.value.trim(), quando: Date.now() });
       visita.rascunho = ''; salvar(); rotear();
+    };
+    const conversa = $('#conversa'), rotulo = conversa.textContent;
+    conversa.onclick = () => {
+      if (gravandoAgora()) return;
+      const ligando = !conversa.classList.contains('gravando');
+      if (ligando) {
+        ta.rows = 12;
+        const cabecalho = `[Conversa em ${dataHora(Date.now())}]`;
+        ta.value = (ta.value.trim() ? ta.value.trimEnd() + '\n\n' : '') + cabecalho;
+        ta.oninput();
+      }
+      VOZ.ditar(conversa, ta, avisarVoz, { longo: true, aoParar: () => conversa.textContent = rotulo });
+      if (ligando && conversa.classList.contains('gravando')) conversa.textContent = '⏹ Parar transcrição';
+    };
+    $('#txt').onclick = () => {
+      VOZ.parar();
+      const d = visita.dados, m = MODOS[visita.modo];
+      const partes = [m.titulo(d), [d.servico || d.objeto, d.endereco, (d.data || '').split('-').reverse().join('/')].filter(Boolean).join(' · '),
+        ...l.map(a => `--- ${dataHora(a.quando)} ---\n${a.texto}`), ta.value.trim() && `--- ainda não guardado ---\n${ta.value.trim()}`];
+      if (!l.length && !ta.value.trim()) return avisar('Ainda não há texto para enviar.');
+      entregar(new Blob([partes.filter(Boolean).join('\n\n') + '\n'], { type: 'text/plain' }), `anotacoes-${nomeBase()}.txt`);
     };
     const rec = $('#rec');
     rec.onclick = async () => {
@@ -672,7 +712,7 @@
         const mostrar = () => rec.textContent = `⏹ Parar e guardar (${duracao(Math.round((Date.now() - gravador.ini) / 1000))})`;
         gravacao = { gravador, visitaId: visita.id, relogio: setInterval(mostrar, 1000) };
         rec.classList.add('gravando'); mostrar();
-      } catch (e) { avisar(e.message); }
+      } catch (e) { avisarVoz(e.message); }
       rec.disabled = false;
     };
     view.querySelectorAll('.audio').forEach(el => el.onclick = async e => {
