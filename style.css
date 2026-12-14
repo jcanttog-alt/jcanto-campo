@@ -1,0 +1,95 @@
+@font-face { font-family: Ubuntu; font-weight: 400; src: url(fonts/Ubuntu-Regular.ttf); }
+@font-face { font-family: Ubuntu; font-weight: 500; src: url(fonts/Ubuntu-Medium.ttf); }
+@font-face { font-family: Ubuntu; font-weight: 700; src: url(fonts/Ubuntu-Bold.ttf); }
+
+:root { --azul: #243956; --laranja: #EE7828; --laranja-escuro: #C85F16; --areia: #EFEAE4; --petroleo: #4C6971; --grafite: #14202E; --cinza: #5B6B7C; --linha: #D8D2C8; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--areia); color: var(--grafite); font: 16px/1.4 Ubuntu, "Segoe UI", Roboto, sans-serif; }
+[hidden] { display: none !important; }
+
+header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: env(safe-area-inset-top) 14px 0; background: var(--azul); color: var(--areia); border-bottom: 3px solid var(--laranja); }
+header strong { flex: 1; font-weight: 500; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header a { color: var(--areia); text-decoration: none; }
+header .volta { font-size: 34px; line-height: 1; padding: 0 12px 6px 2px; }
+header .mono { width: 32px; height: 34px; object-fit: contain; background: var(--areia); padding: 3px; border-radius: 2px; }
+header .acao { padding: 8px; }
+main { max-width: 640px; margin: 0 auto; padding: 16px 14px calc(32px + env(safe-area-inset-bottom)); }
+
+a { color: inherit; }
+.marca { display: block; width: 72%; max-width: 300px; margin: 14px auto 24px; }
+.modo { display: flex; align-items: center; justify-content: space-between; min-height: 96px; margin-bottom: 14px; padding: 16px; background: #fff; border-left: 6px solid var(--laranja); border-radius: 2px; text-decoration: none; }
+.modo b { display: block; font-size: 21px; color: var(--azul); }
+.modo small, .item small, .bloco small { display: block; color: var(--cinza); font-size: 13px; }
+.modo em { font-style: normal; font-size: 24px; font-weight: 700; color: var(--azul); }
+
+.b { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 8px 16px; font: 500 15px Ubuntu, sans-serif; color: var(--azul); background: #fff; border: 1px solid var(--azul); border-radius: 2px; cursor: pointer; }
+.b.forte { background: var(--azul); color: #fff; }
+.b.perigo { color: #A32020; border-color: #A32020; }
+.b.largo { display: flex; width: 100%; margin: 10px 0; }
+.b:disabled { opacity: .5; }
+.arquivo { position: relative; }
+.arquivo input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.linha { display: flex; gap: 8px; align-items: stretch; margin: 10px 0; }
+.cresce { flex: 1; min-width: 0; }
+.esp { flex: 1; }
+
+label { display: block; margin-bottom: 12px; font-size: 13px; font-weight: 500; color: var(--azul); }
+label.b { margin-bottom: 0; font-size: 15px; }
+label.b.largo { margin: 10px 0; }
+input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea { display: block; width: 100%; min-height: 48px; margin-top: 4px; padding: 10px; font: 16px Ubuntu, sans-serif; color: var(--grafite); background: #fff; border: 1px solid var(--linha); border-radius: 2px; }
+.linha > select, .linha > input { width: auto; margin: 0; }
+input:focus, select:focus, textarea:focus, .b:focus-visible { outline: 2px solid var(--laranja); outline-offset: 0; }
+.voz { display: flex; gap: 6px; align-items: flex-start; }
+.voz textarea { flex: 1; }
+.mic { width: 48px; height: 48px; margin-top: 4px; background: #fff; border: 1px solid var(--linha); border-radius: 2px; font-size: 20px; }
+.mic.gravando { background: var(--laranja); }
+fieldset { margin: 0 0 12px; padding: 6px 12px; border: 1px solid var(--linha); background: #fff; border-radius: 2px; }
+legend { font-size: 13px; font-weight: 500; color: var(--azul); padding: 0 4px; }
+.opc { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0; font-size: 15px; color: var(--grafite); font-weight: 400; }
+input[type=checkbox], input[type=radio] { width: 22px; height: 22px; accent-color: var(--azul); flex: none; }
+
+.item { display: block; margin-bottom: 8px; padding: 12px; background: #fff; border-radius: 2px; text-decoration: none; }
+.item p { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ponto { display: flex; gap: 8px; }
+.ponto button { border: 0; background: none; font: inherit; color: inherit; }
+.ponto .abre { flex: 1; text-align: left; padding: 0; }
+.ponto .sobe { width: 44px; font-size: 20px; color: var(--azul); }
+.ponto .sobe:disabled { opacity: .2; }
+.grade { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
+.bloco { min-height: 92px; padding: 14px; background: #fff; border-top: 4px solid var(--azul); border-radius: 2px; text-decoration: none; }
+.bloco b { display: block; color: var(--azul); }
+.bloco:last-child { grid-column: 1 / -1; border-top-color: var(--laranja); }
+.fotos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.fotos a { background: #fff; text-decoration: none; border-radius: 2px; overflow: hidden; }
+.fotos img { display: block; width: 100%; height: 130px; object-fit: cover; }
+.fotos span { display: block; padding: 6px 8px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grande { display: block; width: 100%; max-height: 46vh; object-fit: contain; background: #fff; }
+.check { display: flex; align-items: center; background: #fff; margin-bottom: 6px; padding-left: 12px; border-radius: 2px; }
+.check label { flex: 1; display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 0; font-size: 15px; font-weight: 400; color: var(--grafite); }
+.check.ok label { color: var(--cinza); text-decoration: line-through; }
+.check button { width: 48px; height: 48px; border: 0; background: none; font-size: 22px; color: var(--cinza); }
+.nota, .vazio { font-size: 13px; color: var(--cinza); }
+.vazio { text-align: center; padding: 30px 0; }
+.resumo { padding: 12px; margin: 10px 0; background: #fff; border-left: 4px solid var(--laranja); }
+.resumo b { font-size: 20px; color: var(--azul); }
+.alerta { color: #A32020; font-weight: 500; }
+
+body.tela-planta { overflow: hidden; }
+body.tela-planta main { max-width: none; padding: 0; }
+.planta { display: flex; flex-direction: column; height: calc(100vh - 59px); height: calc(100dvh - 59px - env(safe-area-inset-top)); }
+.planta canvas { flex: 1; min-height: 0; width: 100%; touch-action: none; background: #fff; }
+.ferramentas { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; background: var(--areia); flex: none; }
+.ferramentas button { flex: 1 0 auto; min-height: 44px; padding: 6px 10px; font: 500 14px Ubuntu, sans-serif; color: var(--azul); background: #fff; border: 1px solid var(--linha); border-radius: 2px; }
+.ferramentas button.ativa { background: var(--azul); border-color: var(--azul); color: #fff; }
+.status { display: flex; flex-direction: column; padding: 4px 10px; font-size: 12px; color: var(--cinza); background: #fff; border-bottom: 1px solid var(--linha); }
+.status #st { color: var(--azul); font-weight: 700; font-size: 14px; }
+
+dialog { width: min(92vw, 420px); border: 0; border-top: 4px solid var(--laranja); border-radius: 2px; padding: 16px; font-family: Ubuntu, sans-serif; }
+dialog::backdrop { background: rgba(20, 32, 46, .55); }
+dialog h3 { margin: 0 0 12px; font-size: 17px; font-weight: 500; color: var(--azul); }
+#toast { position: fixed; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 20; max-width: 600px; margin: 0 auto; padding: 12px 14px; background: var(--grafite); color: #fff; font-size: 14px; border-radius: 2px; }
+
+#ar { position: fixed; inset: 0; z-index: 30; }
+.ar-info { position: absolute; top: calc(16px + env(safe-area-inset-top)); left: 12px; right: 12px; padding: 10px; background: rgba(36, 57, 86, .9); color: #fff; text-align: center; border-bottom: 3px solid var(--laranja); }
+.ar-mira { position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; margin: -3px; background: var(--laranja); border-radius: 50%; }
+.ar-botoes { position: absolute; bottom: calc(20px + env(safe-area-inset-bottom)); left: 8px; right: 8px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
