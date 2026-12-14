@@ -133,6 +133,8 @@ header .menu-itens .perigo { color: #A32020; }
 /* planta: ferramentas em grade e fichas presas ao rodapé */
 #ferr:has([data-m]) { display: grid; grid-template-columns: repeat(5, 1fr); }
 #ferr [data-m] { padding: 4px 2px; font-size: 13px; }
+.ferramentas.acoes-planta { display: grid; grid-template-columns: repeat(5, 1fr); }
+.acoes-planta button { padding: 4px 2px; font-size: 13px; min-width: 0; }
 dialog.folha { margin: auto auto 0; width: 100%; max-width: 520px; max-height: 68dvh; overflow-y: auto; }
 dialog.folha h4 { margin: 12px 0 6px; font-size: 14px; font-weight: 500; color: var(--cinza); }
 .escolhas { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }

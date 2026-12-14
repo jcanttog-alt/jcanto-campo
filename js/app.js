@@ -2,7 +2,7 @@
 /* Telas e navegação. */
 
 (() => {
-  const VERSAO_APP = '2.2';
+  const VERSAO_APP = '2.3';
   const MODOS = {
     arq: {
       nome: 'Arquitetura', sub: 'Visitas técnicas e levantamentos',
@@ -454,8 +454,8 @@
       </div>
       <div class="status"><span id="st"></span><span id="dica"></span></div>
       <canvas id="cv"></canvas>
-      <div class="ferramentas">
-        <button id="desf">Desfazer</button><button id="esq">Alinhar 90°</button><button id="enq">Enquadrar</button><button id="maisp">Mais ⋯</button>
+      <div class="ferramentas acoes-planta">
+        <button id="desf">Desfazer</button><button id="esq">Alinhar 90°</button><button id="enq">Enquadrar</button><button id="deq">Decalque</button><button id="maisp">Mais ⋯</button>
       </div></div>`;
     const dicas = {
       mover: 'Toque em qualquer item para editar. Arraste móveis e notas.', arrastar: 'Arraste cantos, paredes, portas, janelas e móveis.',
@@ -464,11 +464,13 @@
       retangulo: 'Toque onde fica o canto superior esquerdo.', porta: 'Toque na parede. Numa porta já colocada, toque para editar.',
       janela: 'Toque na parede. Numa janela já colocada, toque para editar.', vao: 'Toque na parede.', nome: 'Toque dentro do ambiente.',
       linha: 'Toque no início e no fim da linha tracejada. Toque numa linha para editar.', nota: 'Toque onde fica a observação.',
+      escala: 'Toque nas duas pontas de uma parede cuja medida você sabe.', foto: 'Arraste para posicionar a foto do croqui.',
     };
     $('#dica').textContent = dicas.mover;
-    editorPlanta = PLANTA.editor($('#cv'), visita.planta, { perguntar, ficha, avisar, salvar, status: t => $('#st').textContent = t });
+    editorPlanta = PLANTA.editor($('#cv'), visita.planta, { perguntar, ficha, avisar, salvar, status: t => $('#st').textContent = t, posicionou: () => ativar('mover'),
+      escalou: () => ativar('parede', 'Desenhe as paredes por cima. Depois, em Decalque, oculte a foto e digite as medidas.') });
     const ativar = (m, dica, item) => {
-      $('#ferr .ativa').classList.remove('ativa'); $(`#ferr [data-m="${m}"]`).classList.add('ativa');
+      $('#ferr .ativa')?.classList.remove('ativa'); $(`#ferr [data-m="${m}"]`)?.classList.add('ativa'); // escala e foto não têm botão
       $('#dica').textContent = dica || dicas[m];
       editorPlanta.modo(m, item);
     };
@@ -515,6 +517,68 @@
         avisar('Medida em AR é aproximada. Confira cada parede com a trena.');
       } catch (e) { avisar(e.message); }
     };
+    /* Decalque: a foto do croqui fica em "arquivos" (entra no backup); a posição, em planta.fundo. */
+    const v = visita, editor = editorPlanta, aqui = () => location.hash === rota && editorPlanta === editor;
+    const fotosFundo = () => DB.arquivos(v.id, 'fundo');
+    const mostrarFundo = async blob => {
+      const bmp = await createImageBitmap(blob);
+      if (!aqui()) { bmp.close(); return false; }
+      editor.fundo(bmp); editor.enquadrar();
+      return true;
+    };
+    const novoFundo = async arq => {
+      let bmp;
+      try { bmp = await createImageBitmap(arq); } catch { return avisar('Não consegui abrir essa imagem. Use uma foto JPG ou PNG.'); }
+      const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      const x = c.getContext('2d');
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+      bmp.close();
+      const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.8));
+      try {
+        const antigas = await fotosFundo();
+        await DB.put('arquivos', { id: uid(), visitaId: v.id, classe: 'fundo', nome: 'croqui-decalque.jpg', blob, hash: await sha256(blob), quando: Date.now() });
+        for (const a of antigas) await DB.del('arquivos', a.id);
+      } catch (e) { return avisar('Não foi possível guardar a foto: ' + e.message); }
+      const l = PLANTA.limites(v.planta);
+      // começa com 10 m no lado maior; a escala certa vem dos dois toques
+      v.planta.fundo = { x: l ? (l.x0 + l.x1) / 2 : 0, y: l ? (l.y0 + l.y1) / 2 : 0, l: 10 * Math.min(1, c.width / c.height), ang: 0, op: 0.75, ver: true };
+      await (visita === v ? salvar() : DB.put('visitas', v));
+      if (aqui() && await mostrarFundo(blob)) ativar('escala');
+    };
+    const escolherFundo = async () => {
+      const arq = await folha(`<form><h3>Foto do croqui</h3>
+        <p class="nota">Fotografe o papel bem de cima, com boa luz. A foto serve de fundo para desenhar e não sai no relatório.</p>
+        <div class="linha"><label class="b forte arquivo cresce">📷 Tirar foto<input type="file" accept="image/*" capture="environment"></label>
+        <label class="b arquivo">Galeria<input type="file" accept="image/*"></label></div>
+        <div class="linha fim"><span class="esp"></span><button class="b" value="">Cancelar</button></div></form>`, (form, fim) => {
+        form.onchange = e => fim(e.target.files[0] || null);
+        form.onsubmit = e => { e.preventDefault(); fim(null); };
+      });
+      if (arq && aqui()) await novoFundo(arq);
+    };
+    $('#deq').onclick = async () => {
+      const tem = v.planta.fundo && (await fotosFundo()).length;
+      if (!aqui()) return;
+      if (!tem) return escolherFundo();
+      const f = v.planta.fundo;
+      const a = await escolher('Decalque do croqui', [['', [['ver', f.ver === false ? 'Mostrar a foto' : 'Ocultar a foto'], ['escala', 'Ajustar escala'],
+        ['girar', 'Girar 90°'], ['mover', 'Mover a foto'], ['tom', 'Clarear / escurecer'], ['trocar', 'Trocar a foto'], ['tirar', 'Remover a foto']]]]);
+      if (!a || !aqui()) return;
+      if (a === 'trocar') return escolherFundo();
+      if (a === 'tirar') {
+        if (!await confirmar('Remover a foto do croqui do app? As paredes desenhadas continuam.', 'Remover') || !aqui()) return;
+        for (const x of await fotosFundo()) await DB.del('arquivos', x.id);
+        delete v.planta.fundo; editor.fundo(null); salvar();
+        return ativar('mover');
+      }
+      if (a === 'ver') { editor.ajustarFundo({ ver: f.ver === false }); return ativar('mover'); }
+      if (a === 'girar') return editor.ajustarFundo({ ang: ((f.ang || 0) + 90) % 360, ver: true });
+      if (a === 'tom') return editor.ajustarFundo({ op: f.op < 0.6 ? 0.75 : f.op < 0.9 ? 1 : 0.45, ver: true });
+      editor.ajustarFundo({ ver: true });
+      ativar(a === 'escala' ? 'escala' : 'foto');
+    };
+    if (v.planta.fundo) fotosFundo().then(([a]) => a && aqui() && mostrarFundo(a.blob)).catch(() => avisar('Não consegui abrir a foto do decalque.'));
     $('#maisp').onclick = async () => {
       const a = await escolher('Planta', [['', [['camadas', 'Mostrar / ocultar'], ['quadros', 'Ver quadros'], ['img', 'Exportar imagem'], ['dxf', 'Exportar DXF'], ['ar', 'Medir com a câmera (AR)']]]]);
       if (location.hash !== rota) return;
@@ -884,7 +948,7 @@
       avisar('Montando o backup…');
       const meta = fotos.map(({ arquivo, mini, ...m }) => ({ ...m, tipo: arquivo.type }));
       const extras = await DB.arquivos(visita.id);
-      const caminho = a => `${a.classe === 'audio' ? 'audios' : 'anexos'}/${a.id}-${a.nome.replace(/[\\/:*?"<>|]/g, '_')}`;
+      const caminho = a => `${a.classe === 'audio' ? 'audios' : a.classe === 'fundo' ? 'decalque' : 'anexos'}/${a.id}-${a.nome.replace(/[\\/:*?"<>|]/g, '_')}`;
       const arquivos = extras.map(({ blob, ...m }) => ({ ...m, tipo: blob.type, caminho: caminho({ ...m }) }));
       const arqs = [['dados.json', JSON.stringify({ app: 'jcanto-campo', versao: 2, visita, fotos: meta, arquivos }, null, 2)]];
       fotos.forEach(f => arqs.push(['fotos/' + f.nome, f.arquivo]));

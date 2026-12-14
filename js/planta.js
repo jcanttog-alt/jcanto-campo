@@ -351,12 +351,26 @@ const PLANTA = (() => {
     let s = 60, ox = 0, oy = 0, modo = 'mover', ultimo = null, inicio = null, sel = null, peca = null;
     const hist = [], ptr = new Map();
     let gesto = null, rotulos = [], guias = [];
+    // decalque: foto do croqui em papel, só na tela (não entra em relatório, imagem nem DXF)
+    let foto = null, calib = [];
+    const fundoVisivel = () => !!(foto && pl.fundo && pl.fundo.ver !== false);
+    /* Enquadra a planta junto com a foto de fundo. */
+    function area() {
+      const l = limites(pl);
+      if (!fundoVisivel()) return l;
+      const f = pl.fundo, h = f.l * foto.height / foto.width, a = (f.ang || 0) * Math.PI / 180;
+      const ps = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => ({
+        x: f.x + i * f.l / 2 * Math.cos(a) - j * h / 2 * Math.sin(a), y: f.y + i * f.l / 2 * Math.sin(a) + j * h / 2 * Math.cos(a) }));
+      if (l) ps.push({ x: l.x0, y: l.y0 }, { x: l.x1, y: l.y1 });
+      const xs = ps.map(p => p.x), ys = ps.map(p => p.y);
+      return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+    }
 
     const tela = p => ({ x: p.x * s + ox, y: p.y * s + oy });
     const mundo = p => ({ x: (p.x - ox) / s, y: (p.y - oy) / s });
 
     function enquadrar() {
-      const l = limites(pl), W = canvas.clientWidth, H = canvas.clientHeight;
+      const l = area(), W = canvas.clientWidth, H = canvas.clientHeight;
       if (!l) { s = Math.min(W, H) / 8; ox = W / 2 - 3 * s; oy = H / 2 - 3 * s; }
       else {
         s = Math.max(8, Math.min((W - 70) / Math.max(l.x1 - l.x0, 1), (H - 90) / Math.max(l.y1 - l.y0, 1), 140));
@@ -395,6 +409,12 @@ const PLANTA = (() => {
           if (eixo) { ctx.moveTo(0, c); ctx.lineTo(W, c); } else { ctx.moveTo(c, 0); ctx.lineTo(c, H); }
           ctx.stroke();
         }
+      }
+      if (fundoVisivel()) {
+        const f = pl.fundo, c = tela(f), w = f.l * s, h = w * foto.height / foto.width;
+        ctx.save(); ctx.globalAlpha = f.op || 0.75; ctx.translate(c.x, c.y); ctx.rotate((f.ang || 0) * Math.PI / 180);
+        ctx.drawImage(foto, -w / 2, -h / 2, w, h);
+        ctx.restore();
       }
       const { prims, areaTotal } = primitivas(pl);
       const esp = Math.max(3, Math.min(0.15 * s, 14));
@@ -457,6 +477,8 @@ const PLANTA = (() => {
       }
       if (gesto?.traco?.length > 1) gesto.traco.slice(1).forEach((q, i) => seg(gesto.traco[i], q, '#EE7828', 3));
       if (ultimo) { const q = tela(ultimo); ctx.fillStyle = '#EE7828'; ctx.beginPath(); ctx.arc(q.x, q.y, 7, 0, 7); ctx.fill(); }
+      if (calib.length === 2) seg(calib[0], calib[1], '#EE7828', 3);
+      calib.forEach(p => { const q = tela(p); ctx.fillStyle = '#EE7828'; ctx.beginPath(); ctx.arc(q.x, q.y, 6, 0, 7); ctx.fill(); });
       const nada = !pl.paredes.length && !pl.moveis.length && !pl.linhas.length;
       ui.status(areaTotal ? `Área desenhada: ${br(areaTotal)} m²` : pl.paredes.length ? 'Feche o contorno para calcular a área' : nada ? 'Planta vazia' : '');
     }
@@ -632,11 +654,36 @@ const PLANTA = (() => {
         const r = await ui.ficha('Novo ambiente', camposAmbiente({ nome: '' }), [], false);
         if (!r || !r.v.nome.trim()) return;
         guardar(); const a = { ...P(p) }; aplicarAmbiente(a, r.v); pl.ambientes.push(a); mudou();
+      } else if (modo === 'escala') {
+        return medirEscala(p);
+      } else if (modo === 'foto') {
+        return;
       } else {
         const alvo = achar(p);
         sel = null; desenhar();
         if (alvo) return abrirSelecao(alvo);
       }
+    }
+
+    /* Dois toques numa medida conhecida dão a escala da foto; a linha quase reta também a endireita. */
+    async function medirEscala(p) {
+      if (!fundoVisivel() || calib.length > 1) return;
+      if (!calib.length) { calib = [p]; return desenhar(); }
+      const a = calib[0], d = dist(a, p);
+      if (d * s < 30) return ui.avisar('Toque num ponto mais distante.');
+      calib = [a, p]; desenhar();
+      const r = await ui.ficha('Medida de referência', [{ n: 'v', r: 'Quanto mede, na realidade, entre os dois pontos (m)', v: '', tipo: 'numero' }], [], false);
+      calib = [];
+      const v = r ? num(r.v.v) : 0;
+      if (!(v > 0) || !pl.fundo) return desenhar();
+      const f = pl.fundo, k = v / d, ang = Math.atan2(p.y - a.y, p.x - a.x) * 180 / Math.PI;
+      let giro = Math.round(ang / 90) * 90 - ang;
+      if (Math.abs(giro) > 20) giro = 0;
+      const t = giro * Math.PI / 180, dx = (f.x - a.x) * k, dy = (f.y - a.y) * k;
+      f.x = a.x + dx * Math.cos(t) - dy * Math.sin(t);
+      f.y = a.y + dx * Math.sin(t) + dy * Math.cos(t);
+      f.l *= k; f.ang = ((f.ang || 0) + giro + 360) % 360;
+      enquadrar(); ui.salvar(); ui.escalou();
     }
 
     const medida = v => v || v === 0 ? br(v) : '';
@@ -777,6 +824,7 @@ const PLANTA = (() => {
       return { canto: canto && refs[0], refs: refs.map(r => ({ r, x: r.x, y: r.y })), ini: p, presas: prender(pl), amb: guardarAmbientes(pl), antes: JSON.stringify(pl) };
     }
     function arrastar(a, p) {
+      if (a.foto) { pl.fundo.x = a.x + p.x - a.ini.x; pl.fundo.y = a.y + p.y - a.ini.y; return; }
       if (a.item) return arrastarItem(a, p);
       let dx = p.x - a.ini.x, dy = p.y - a.ini.y;
       const movidos = new Set(a.refs.map(m => m.r)), parados = vertices().filter(v => !movidos.has(v)), tol = 12 / s;
@@ -808,12 +856,14 @@ const PLANTA = (() => {
     }
     function concluirArrasto(a) {
       guias = [];
+      if (a.foto) { mudou(); return ui.posicionou(); }
       hist.push(a.antes); if (hist.length > 60) hist.shift();
       if (a.item) sel = null;
       else { reporAmbientes(a.amb); refazer(pl); }
       mudou();
     }
     function cancelarArrasto(a) {
+      if (a.foto) { pl.fundo.x = a.x; pl.fundo.y = a.y; return; }
       if (a.item) { Object.assign(a.obj, JSON.parse(a.orig)); sel = null; return; }
       a.refs.forEach(m => { m.r.x = m.x; m.r.y = m.y; });
       guias = []; soltar(a.presas);
@@ -846,6 +896,7 @@ const PLANTA = (() => {
         if (modo === 'arrastar') gesto.pego = pegar(mundo(gesto.ini));
         else if (modo === 'mover' || modo === 'movel' || modo === 'ponto') gesto.pego = pegarItem(mundo(gesto.ini), false);
         if (modo === 'mao') gesto.traco = [mundo(gesto.ini)];
+        if (modo === 'foto' && fundoVisivel()) gesto.pego = { foto: true, ini: mundo(gesto.ini), x: pl.fundo.x, y: pl.fundo.y };
       } else if (gesto) {
         // segundo dedo: é zoom, então desfaz o arrasto ou o traço começado
         if (gesto.pego && gesto.andou) cancelarArrasto(gesto.pego);
@@ -899,7 +950,10 @@ const PLANTA = (() => {
     ajustarTamanho(); enquadrar();
 
     return {
-      modo(m, item = null) { modo = m; peca = item; ultimo = inicio = null; sel = null; guias = []; desenhar(); },
+      modo(m, item = null) { modo = m; peca = item; ultimo = inicio = null; sel = null; guias = []; calib = []; desenhar(); },
+      /* Imagem já carregada (ImageBitmap) ou null; a posição fica em pl.fundo. */
+      fundo(img) { foto?.close(); foto = img; calib = []; desenhar(); },
+      ajustarFundo(mudancas) { Object.assign(pl.fundo, mudancas); calib = []; mudou(); },
       camadas(ver) { pl.ver = ver; sel = null; mudou(); },
       enquadrar,
       esquadrar() {
@@ -930,7 +984,7 @@ const PLANTA = (() => {
         }
         mudou(); enquadrar();
       },
-      destruir() { ro.disconnect(); },
+      destruir() { ro.disconnect(); foto?.close(); foto = null; },
     };
   }
 
