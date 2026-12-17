@@ -2,7 +2,8 @@
 /* Telas e navegação. */
 
 (() => {
-  const VERSAO_APP = '2.3';
+  const VERSAO_APP = '2.4';
+  const NOME_APP = 'JC ARQ Levantamentos';
   const MODOS = {
     arq: {
       nome: 'Arquitetura', sub: 'Visitas técnicas e levantamentos',
@@ -181,21 +182,39 @@
 
   /* ---------- moldura ---------- */
   function topo(titulo, voltar, acao = '') {
+    barra.className = '';
     barra.innerHTML = `${voltar != null ? `<a class="volta" href="${voltar}" aria-label="Voltar">‹</a>` : '<img src="img/monograma.png" alt="" class="mono">'}
       <strong>${esc(titulo)}</strong>${acao}`;
   }
 
   /* ---------- início e listas ---------- */
+  const ICONES = {
+    arq: '<path d="M3 17 17 3l4 4L7 21z"/><path d="m8 12 2 2m1-5 2 2m1-5 2 2"/>',
+    per: '<path d="M12 3v18M7 21h10M5 7h14"/><path d="m5 7-3 7h6zm14 0-3 7h6z"/>',
+  };
+  const icone = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[k]}</svg>`;
+  const contar = (n, um, varios) => n ? `${n} ${n === 1 ? um : varios}` : 'Começar';
+
   async function telaInicio() {
-    const vs = await DB.all('visitas');
-    topo('jcanto campo', null, '<a class="acao" href="#/perfil">Perfil</a>');
-    view.innerHTML = `<img class="marca" src="img/logo.png" alt="Jander Canto, Arquiteto">
-      ${Object.entries(MODOS).map(([k, m]) => `<a class="modo" href="#/m/${k}">
-        <span><b>${m.nome}</b><small>${m.sub}</small></span><em>${vs.filter(v => v.modo === k).length}</em></a>`).join('')}
+    const vs = await DB.all('visitas'), p = await perfil();
+    // a última aberta (tirar foto não muda "atualizado"); sem registro, a alterada por último
+    const aberta = (await DB.get('config', 'ultima'))?.id;
+    const ultima = vs.find(v => v.id === aberta) || [...vs].sort((a, b) => b.atualizado - a.atualizado)[0];
+    const agora = new Date(), h = agora.getHours();
+    const saudacao = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+    const hoje = agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+    barra.className = 'capa';
+    barra.innerHTML = `<a class="acao" href="#/perfil">Perfil</a>
+      <img src="img/monograma-claro.png" alt="Jander Canto, Arquiteto">
+      <h1>JC ARQ</h1><span>LEVANTAMENTOS</span>`;
+    view.innerHTML = `<p class="ola"><b>${saudacao}, ${esc(p.nome.trim().split(/\s+/)[0] || 'arquiteto')}</b><small>${hoje[0].toUpperCase() + hoje.slice(1)}</small></p>
+      ${ultima && MODOS[ultima.modo] ? `<a class="continuar" href="#/v/${ultima.id}"><small>Continuar última ${ultima.modo === 'per' ? 'perícia' : 'visita'}</small><b>${esc(MODOS[ultima.modo].titulo(ultima.dados))}</b></a>` : ''}
+      ${Object.entries(MODOS).map(([k, m]) => `<a class="modo ${k}" href="#/m/${k}">${icone(k)}<b>${m.nome}</b><small>${m.sub}</small>
+        <em>${contar(vs.filter(v => v.modo === k).length, k === 'per' ? 'perícia' : 'visita', k === 'per' ? 'perícias' : 'visitas')}</em></a>`).join('')}
       <label class="b largo arquivo">Restaurar backup (.zip)<input type="file" accept=".zip,application/zip" id="imp"></label>
       <p class="nota">Os dados ficam somente neste aparelho. Ao fim de cada visita, exporte o backup.</p>
       ${await navigator.storage?.persisted?.() ? '' : '<p class="nota">O navegador ainda não garante a guarda destes dados. Instale o app na tela inicial e não limpe os dados do navegador.</p>'}
-      <p class="nota versao">Versão ${VERSAO_APP}</p>`;
+      <p class="nota versao">${NOME_APP} · Versão ${VERSAO_APP}</p>`;
     $('#imp').onchange = e => e.target.files[0] && importar(e.target.files[0]);
   }
 
@@ -207,7 +226,8 @@
       ${vs.map(v => `<a class="item" href="#/v/${v.id}"><b>${esc(m.titulo(v.dados))}</b>
         <small>${esc(v.dados.endereco || 'Sem endereço')} · ${esc((v.dados.data || '').split('-').reverse().join('/'))}</small></a>`).join('')
       || '<p class="vazio">Nada registrado ainda.</p>'}`;
-    $('#nova').onclick = async () => {
+    $('#nova').onclick = async e => {
+      e.currentTarget.disabled = true; // dois toques rápidos criavam duas visitas
       const agora = new Date(), p2 = n => String(n).padStart(2, '0');
       visita = {
         id: uid(), modo, criado: Date.now(),
@@ -343,7 +363,7 @@
     return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
   }
   async function miniatura(blob) {
-    const bmp = await createImageBitmap(blob);
+    const bmp = await createImageBitmap(blob).catch(() => { throw new Error('a imagem não abre (arquivo danificado ou formato não aceito; use JPG ou PNG).'); });
     const k = 360 / Math.max(bmp.width, bmp.height);
     const c = document.createElement('canvas');
     c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
@@ -594,7 +614,8 @@
     view.innerHTML = `<button class="b forte largo" id="novo">+ Nova folha</button>
       <div class="fotos">${l.map(c => `<a href="#/v/${visita.id}/croqui/${c.id}"><img class="folha" src="${CROQUI.render(c, 360).toDataURL()}" alt=""><span>${esc(c.nome)}</span></a>`).join('')}</div>
       ${l.length ? '' : '<p class="vazio">Nenhuma folha ainda.</p>'}`;
-    $('#novo').onclick = () => {
+    $('#novo').onclick = e => {
+      e.currentTarget.disabled = true;
       let n = 1;
       while (l.some(c => c.nome === 'Croqui ' + n)) n++;
       const c = { id: uid(), nome: 'Croqui ' + n, itens: [] };
@@ -913,13 +934,16 @@
         const op = Object.fromEntries(['quesitos', 'fotos', 'coordenadas', 'planta', 'croqui', 'perimetro', 'anotacoes', 'equipamentos', 'grande'].map(k => [k, !!form[k]?.checked]));
         await fila;
         const motor = formato === 'pdf' ? RELATORIO : WORD;
+        PDF.trocados.clear();
         const doc = await motor.gerar(visita, await DB.fotos(visita.id), await perfil(), op);
         if (location.hash !== rota) return;
         const nome = `relatorio-${nomeBase()}.${formato}`;
         if (formato === 'pdf') window.ultimoPDF = doc;
-        $('#saida').innerHTML = `<button class="b largo" id="denovo">${esc(nome)}: salvar ou enviar</button>`;
+        const troca = formato === 'pdf' && PDF.trocados.size ? `Atenção: a fonte do PDF não tem ${[...PDF.trocados].join(' ')}. Troquei por um equivalente ou por "?": confira o relatório.` : '';
+        $('#saida').innerHTML = `${troca ? `<p class="alerta">${esc(troca)}</p>` : ''}<button class="b largo" id="denovo">${esc(nome)}: salvar ou enviar</button>`;
         $('#denovo').onclick = () => entregar(doc, nome);
         entregar(doc, nome);
+        if (troca) $('#entrega-msg').textContent = troca; // a janela de salvar cobre o resto da tela
       } catch (err) { console.error(err); avisar('Erro ao gerar o relatório: ' + err.message); }
       b.disabled = false; b.textContent = texto;
     };
@@ -968,7 +992,8 @@
   async function importar(zip) {
     try {
       const arqs = await ZIP.ler(zip);
-      const j = JSON.parse(new TextDecoder().decode(arqs.get('dados.json') || new Uint8Array()));
+      let j;
+      try { j = JSON.parse(new TextDecoder().decode(arqs.get('dados.json'))); } catch { throw new Error('não é um backup deste app'); }
       const idOk = x => /^[a-z0-9]+$/.test(x);
       if (j.app !== 'jcanto-campo' || !MODOS[j.visita?.modo] || !idOk(j.visita.id)) throw new Error('não é um backup deste app');
       const existe = await DB.get('visitas', j.visita.id);
@@ -1014,6 +1039,7 @@
       if (minha !== vez) return;
       if (!visita) return location.replace('#/');
       visita.croquis ||= []; // visitas criadas na versão 1
+      DB.put('config', { k: 'ultima', id }).catch(() => { });
     } else visita = null;
     document.body.classList.toggle('tela-planta', tela === 'planta' || tela === 'croqui');
     if (a === 'm' && MODOS[id]) await telaLista(id);

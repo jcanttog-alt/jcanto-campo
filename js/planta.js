@@ -709,6 +709,7 @@ const PLANTA = (() => {
         if (r && !r.apagar) {
           const v = num(r.v);
           if (v > 0) { guardar(); esticar(pl, i, v); mudou(); }
+          else ui.avisar('Medida inválida. A parede não mudou: digite um número maior que zero, como 3,50.');
         } else if (r) { guardar(); pl.paredes.splice(i, 1); mudou(); }
       } else if (tipo === 'abertura') {
         const o = pl.aberturas[i];
@@ -726,6 +727,7 @@ const PLANTA = (() => {
           guardar();
           const v = r.v;
           if (num(v.w) > 0) o.w = num(v.w);
+          else ui.avisar('Largura inválida. Mantive a anterior.');
           o.h = lido(v.h);
           if ('peitoril' in v) o.peitoril = lido(v.peitoril);
           for (const k of ['modelo', 'material', 'estado', 'obs']) if (k in v) o[k] = v[k].trim();

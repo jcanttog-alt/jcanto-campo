@@ -142,7 +142,7 @@ const GEO = (() => {
   const csv = pontos => ['nome,lat,lon,tipo,confrontante']
     .concat(pontos.map(p => [p.nome, p.lat.toFixed(8), p.lon.toFixed(8), p.tipo, p.confrontante || ''].map(csvCampo).join(',')))
     .join('\n') + '\n';
-  const gpx = pontos => '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="jcanto campo" xmlns="http://www.topografix.com/GPX/1/1">\n'
+  const gpx = pontos => '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="JC ARQ Levantamentos" xmlns="http://www.topografix.com/GPX/1/1">\n'
     + pontos.map(p => `<wpt lat="${p.lat.toFixed(8)}" lon="${p.lon.toFixed(8)}"><time>${new Date(p.quando).toISOString()}</time><name>${esc(p.nome)}</name><type>${esc(p.tipo)}</type></wpt>`).join('\n')
     + '\n</gpx>\n';
   return { calcular, utm, fuso, dms, csv, gpx };

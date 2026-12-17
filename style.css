@@ -16,11 +16,7 @@ header .acao { padding: 8px; }
 main { max-width: 640px; margin: 0 auto; padding: 16px 14px calc(32px + env(safe-area-inset-bottom)); }
 
 a { color: inherit; }
-.marca { display: block; width: 72%; max-width: 300px; margin: 14px auto 24px; }
-.modo { display: flex; align-items: center; justify-content: space-between; min-height: 96px; margin-bottom: 14px; padding: 16px; background: #fff; border-left: 6px solid var(--laranja); border-radius: 2px; text-decoration: none; }
-.modo b { display: block; font-size: 21px; color: var(--azul); }
-.modo small, .item small, .bloco small { display: block; color: var(--cinza); font-size: 13px; }
-.modo em { font-style: normal; font-size: 24px; font-weight: 700; color: var(--azul); }
+.item small, .bloco small { display: block; color: var(--cinza); font-size: 13px; }
 
 .b { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 8px 16px; font: 500 15px Ubuntu, sans-serif; color: var(--azul); background: #fff; border: 1px solid var(--azul); border-radius: 2px; cursor: pointer; }
 .b.forte { background: var(--azul); color: #fff; }
@@ -143,3 +139,33 @@ dialog.folha h4 { margin: 12px 0 6px; font-size: 14px; font-weight: 500; color: 
 .acoes .b { flex: 1 1 45%; font-size: 14px; }
 dialog.folha .fim { position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 10px 16px; background: #fff; border-top: 1px solid var(--linha); }
 .aviso-ficha { margin: 10px 0; padding: 10px; background: var(--areia); border-left: 4px solid var(--laranja); font-size: 13px; white-space: pre-line; }
+
+/* versão 2.4: capa */
+header.capa { position: relative; flex-direction: column; gap: 0; padding: calc(env(safe-area-inset-top) + 14px) 14px 16px; border-bottom-width: 4px; }
+header.capa .acao { position: absolute; top: calc(env(safe-area-inset-top) + 6px); right: 8px; display: flex; align-items: center; }
+header.capa img { width: 58px; height: auto; }
+header.capa h1 { margin: 6px 0 0; font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: 3px; }
+header.capa span { font-size: 12px; letter-spacing: 6px; margin-right: -6px; color: var(--laranja); }
+.ola { margin: 0 0 12px; }
+.ola b { display: block; font-size: 19px; font-weight: 500; color: var(--azul); }
+.ola small { color: var(--cinza); font-size: 13px; }
+.continuar { display: block; margin-bottom: 12px; padding: 10px 14px; background: #fff; border-left: 6px solid var(--laranja); border-radius: 2px; text-decoration: none; overflow-wrap: anywhere; }
+.continuar small { display: block; color: var(--cinza); font-size: 12px; }
+.continuar b { display: block; font-weight: 500; color: var(--azul); }
+.continuar b::after { content: " ›"; color: var(--laranja); }
+.modo { display: flex; flex-direction: column; justify-content: flex-end; position: relative; min-height: 124px; margin-bottom: 12px; padding: 14px 16px; background: var(--azul); color: #fff; border-radius: 2px; text-decoration: none; }
+.modo.per { background: var(--petroleo); }
+.modo svg { width: 34px; height: 34px; margin-bottom: auto; color: var(--laranja); }
+.modo.per svg { color: #fff; }
+.modo b { margin-top: 8px; font-size: 22px; font-weight: 500; }
+.modo small { font-size: 13px; color: var(--areia); }
+.modo em { position: absolute; top: 14px; right: 16px; font-style: normal; font-size: 13px; font-weight: 500; }
+
+/* nomes compridos sem espaço não podem alargar a tela */
+.item, .item b, .item small { overflow-wrap: anywhere; }
+
+/* botões da planta em telas estreitas */
+@media (max-width: 399px) {
+  .ferramentas.acoes-planta { gap: 4px; padding: 8px 4px; }
+  .acoes-planta button { padding: 4px 0; font-size: 12px; letter-spacing: -.2px; }
+}

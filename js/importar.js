@@ -82,8 +82,11 @@ const IMPORTAR = (() => {
       if (acao) r.objeto = limpo(acao[1]);
     }
 
+    // só o rótulo "do imóvel": um "Endereço:" solto costuma ser o da parte ou do advogado
+    const rotulo = /^[ \t]*(?:endere[çc]o|localiza[çc][ãa]o)\s+do\s+(?:im[óo]vel|bem)[^:\n]{0,30}:[ \t]*([^\n]{8,220})$/im.exec(texto);
     const end = /(?:situad[oa]|localizad[oa]|sito|sita)\s+(?:à|na|no|em|a)\s+([^;]{8,220})/i.exec(corrido);
-    if (end) r.endereco = limpo(end[1]
+    if (rotulo) r.endereco = limpo(rotulo[1]);
+    else if (end) r.endereco = limpo(end[1]
       .split(/,\s*(?:registrad|matriculad|com\s+[áa]rea|medindo|neste\s+munic|conforme|objeto|de\s+propriedade|adquirid)/i)[0]
       .split(/(?<!\b(?:Dr|Dra|Prof|Av|R|Pe|Cel|Sr|Sra|Tv|Trav|Gov|Dep|Sen|Mal|Gen|Cap|Ten|km|n))\.\s+(?=[A-ZÀ-Ý])/)[0]);
 
@@ -121,7 +124,7 @@ const IMPORTAR = (() => {
     const tarefa = lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false });
     let doc;
     try { doc = await tarefa.promise; }
-    catch (e) { throw new Error(e.name === 'PasswordException' ? 'O PDF tem senha.' : 'Não foi possível abrir o PDF: ' + e.message); }
+    catch (e) { throw new Error(e.name === 'PasswordException' ? 'O PDF tem senha.' : 'Não foi possível abrir o PDF: o arquivo está vazio ou danificado.'); }
     const paginas = [];
     for (let n = 1; n <= Math.min(doc.numPages, 200); n++) {
       const c = await (await doc.getPage(n)).getTextContent();

@@ -56,11 +56,23 @@ class PDF {
   addPage() { this.pg = { ops: [] }; this.paginas.push(this.pg); }
   fonte(n) { return this.fontes.find(f => f.nome === n) || this.fontes[0]; }
   static rgb(hex) { return [1, 3, 5].map(i => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(3)).join(' '); }
-  static limpar(s) { return String(s ?? '').replace(/[ \t]/g, ' ').replace(/[\u0000-\u001f]/g, ''); }
+  static limpar(s) { return String(s ?? '').replace(/[ \t]/g, ' ').replace(/[\u0000-\u001f\u200d\ufe0f]/g, ''); }
+  /* O que a fonte não tem sairia como quadrado: troca por um equivalente e anota para avisar. */
+  static TROCAS = { '⌀': 'Ø', '∅': 'Ø', '→': '->', '←': '<-', '↔': '<->', '⇒': '=>', '✓': '(ok)', '✔': '(ok)', '✗': '(x)', '✘': '(x)' };
+  static trocados = new Set();
+  legivel(s, F) {
+    let out = '';
+    for (const ch of PDF.limpar(s)) {
+      if (F.glyph(ch.codePointAt(0))) { out += ch; continue; }
+      PDF.trocados.add(ch);
+      out += PDF.TROCAS[ch] ?? '?';
+    }
+    return out;
+  }
   largura(s, f = 'r', tam = 10) {
     const F = this.fonte(f).ttf;
     let w = 0;
-    for (const ch of PDF.limpar(s)) w += F.width(F.glyph(ch.codePointAt(0)));
+    for (const ch of this.legivel(s, F)) w += F.width(F.glyph(ch.codePointAt(0)));
     return w * tam / 1000;
   }
   quebrar(s, f, tam, max) {
@@ -85,7 +97,7 @@ class PDF {
   text(s, x, y, o = {}) {
     const { f = 'r', size = 10, color = '#14202E', align = 'left' } = o;
     const F = this.fonte(f);
-    s = PDF.limpar(s);
+    s = this.legivel(s, F.ttf);
     if (!s) return;
     if (align !== 'left') x -= this.largura(s, f, size) / (align === 'center' ? 2 : 1);
     let hex = '';
